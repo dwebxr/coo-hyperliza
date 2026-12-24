@@ -74,7 +74,8 @@ describe('WorldVoice', () => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
     const { queue, receive, voice } = tracked();
     voice.onChange(() => {
-      throw new Error('listener broke');
+      // Not even readable as text
+      throw Object.create(null);
     });
     const listener = vi.fn();
     const stop = voice.onChange(listener);

@@ -431,8 +431,6 @@ export class VoiceManager {
     const playerId = msg.fromId as UUID;
     // Someone who left or was muted while their transcript waited is not answered, back or not
     if (!this.stillPresent(playerId, presence)) {
-      // Nor does a stop it asked for, whose room state is still being read, take effect any more
-      this.session.claimStop(msg);
       logger.info(DROPPED_TRANSCRIPT);
       return;
     }

@@ -12,7 +12,7 @@
 
 type Data = Record<string, unknown>;
 
-/** At 'disabled' nobody hears the player; the other two differ only in how they are heard */
+/** At 'disabled' Coo does not listen to the player; the other two make no difference to it */
 const LEVELS = ['disabled', 'spatial', 'global'] as const;
 type Level = (typeof LEVELS)[number];
 const isLevel = (value: unknown): value is Level => LEVELS.includes(value as Level);
@@ -36,7 +36,7 @@ export class WorldVoice {
     return () => void this.listeners.delete(listener);
   }
 
-  /** One packet of the world's server, by the name of the handler the engine will give it to. Anything malformed changes nothing. */
+  /** One packet of the world's server, by the name of the handler the engine will give it to. A snapshot replaces everything recorded; a malformed change changes nothing. */
   receive(handler: string, data: unknown): void {
     if (handler === 'onEntityRemoved') {
       if (typeof data !== 'string' || !this.levels.delete(data)) return;
@@ -66,7 +66,7 @@ export class WorldVoice {
       try {
         listener();
       } catch (error) {
-        console.error(`[Voice] A listener for the world's voice settings failed: ${error instanceof Error ? error.message : String(error)}`);
+        console.error(`[Voice] A listener for the world's voice settings failed: ${error instanceof Error ? error.message : 'something that is not an Error was thrown'}`);
       }
     }
   }
