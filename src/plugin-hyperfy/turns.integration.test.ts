@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hyperfyEventType, hyperfyEvents } from './events';
 import { UsageBudget, resetUsageBudget } from '../usage-budget';
 import { CHAT_TURN_SLOT_MS } from './lib/chat-intake';
+import { agentActivityLock } from './managers/guards';
 import { installWorldChat } from './lib/world-chat';
 import type { ConnectionSession } from './session/connection-session';
 import { AgentActions } from './systems/actions';
@@ -199,6 +200,37 @@ describe('a turn that outlives its slot', () => {
     expect(edit.actionStatus).toBe('failed');
     expect(edit.actionResult.data).toMatchObject({ executed: 1, failed: 2 });
     expect(edit.actionResult.data.outcomes.map((o: any) => o.reason)).toEqual([undefined, 'not run: the turn was cancelled or its connection ended', 'not run: the turn was cancelled or its connection ended']);
+  });
+});
+
+describe('a turn that is stuck on something that does not follow its signal', () => {
+  it.each(['ensureConnection', 'composeState'] as const)('counts as message activity until its slot runs out, not longer (%s never answers)', async (method) => {
+    const on = scene();
+    const agent = connected(on, { [ModelType.TEXT_LARGE]: plan('REPLY', 'Too late') });
+    let answer!: (value: any) => void;
+    vi.spyOn(agent.runtime, method).mockReturnValue(new Promise<any>((resolve) => (answer = resolve)));
+    agent.say('Coo, hello');
+    await vi.advanceTimersByTimeAsync(CHAT_TURN_SLOT_MS - 1_000);
+    expect(agentActivityLock.isActive()).toBe(true);
+    await vi.advanceTimersByTimeAsync(2_000);
+    expect(agentActivityLock.isActive()).toBe(false);
+
+    // What it waited for comes after all: nothing is said, and no activity is counted
+    answer({ values: {}, data: {}, text: '' });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(on.posted()).toEqual([]);
+    expect(agentActivityLock.isActive()).toBe(false);
+  });
+
+  it('counts no longer than its connection', async () => {
+    const on = scene();
+    const agent = connected(on, {});
+    vi.spyOn(agent.runtime, 'composeState').mockReturnValue(new Promise(() => {}));
+    agent.say('Coo, hello');
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(agentActivityLock.isActive()).toBe(true);
+    void agent.session.end();
+    expect(agentActivityLock.isActive()).toBe(false);
   });
 });
 

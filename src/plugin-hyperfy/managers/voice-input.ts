@@ -408,7 +408,8 @@ export class VoiceInput {
       // The LiveKit participant identity, which the world's server sets to the player id
       { origin: 'voice', requesterId: playerId, cancel: slot.signal },
       // Inside the activity lock, so the behavior loop stays paused until the reply has been spoken
-      () => agentActivityLock.run(() => this.handleMessage(msg.body, playerId, this.session.claimStop(msg)))
+      // or the turn is cancelled
+      () => agentActivityLock.run(() => this.handleMessage(msg.body, playerId, this.session.claimStop(msg)), currentTurn()?.signal)
     );
   }
 

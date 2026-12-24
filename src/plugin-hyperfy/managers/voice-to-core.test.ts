@@ -9,6 +9,7 @@ import { createRuntime } from '../test-support/core-runtime';
 import { serviceFor, sessionFor } from '../test-support/session';
 import { cooWorldSnapshot } from '../test-support/world-packets';
 import { worldFromSnapshot } from '../test-support/turns';
+import { agentActivityLock } from './guards';
 
 /*
  * A voice utterance all the way through: the real session and its real managers (audio frame,
@@ -79,7 +80,7 @@ function voiceWorld(players: { id: string; name: string; rank: number }[], model
   };
   const posted = () => sent.filter(([name]) => name === 'chatAdded').map(([, msg]) => msg.body as string);
   const calls = (type: string) => useModel.mock.calls.filter(([called]) => called === type).length;
-  return { session, sent, useModel, box, speak, posted, calls };
+  return { session, runtime, sent, useModel, box, speak, posted, calls };
 }
 
 function editByVoice(speakerRank: number) {
@@ -98,6 +99,16 @@ it("carries the speaker's identity from a voice utterance to the scene edit's au
   await vi.waitFor(() => expect(sent).toContainEqual(['entityModified', expect.objectContaining({ id: 'box', position: [0, 2, 0] })]), { timeout: 5000 });
   await vi.waitFor(() => expect(posted()).toEqual(['Moved the box up', 'Done!']), { timeout: 5000 });
   expect(useModel.mock.calls.map(([type]) => type)).toEqual([ModelType.TRANSCRIPTION, ModelType.TEXT_LARGE, ModelType.OBJECT_LARGE, ModelType.TEXT_SMALL]);
+});
+
+it('counts a voice turn that is stuck as message activity no longer than its connection', async () => {
+  const { runtime, session, speak } = editByVoice(1);
+  const ensureConnection = vi.spyOn(runtime, 'ensureConnection').mockReturnValue(new Promise(() => {}));
+  speak('player-1');
+  await vi.waitFor(() => expect(ensureConnection).toHaveBeenCalled(), { timeout: 5000 });
+  expect(agentActivityLock.isActive()).toBe(true);
+  void session.end();
+  expect(agentActivityLock.isActive()).toBe(false);
 });
 
 it('edits nothing for a visitor speaking the same request', async () => {

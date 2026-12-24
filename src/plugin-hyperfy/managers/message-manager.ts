@@ -187,7 +187,7 @@ export class MessageManager {
         // Nothing is asked of the model for a turn that was cancelled while it was being set up
         if (!reply.turn.live) return
 
-        // emitEvent awaits the handler, so the activity lock above covers the whole turn
+        // emitEvent awaits the handler, so the activity lock above covers the whole turn (until it is cancelled)
         console.info(`[Hyperfy Chat] Emitting MESSAGE_RECEIVED event for message: ${messageId}`)
         await this.runtime.emitEvent(hyperfyEventType.MESSAGE_RECEIVED as string, {
             runtime: this.runtime,
@@ -199,7 +199,7 @@ export class MessageManager {
 
         console.info(`[Hyperfy Chat] Successfully emitted event for message: ${messageId}`)
       }
-    }));
+    }, currentTurn()?.signal));
   }
 
   /** What deliverReply needs for a reply of the caller's turn into `roomId`. */
