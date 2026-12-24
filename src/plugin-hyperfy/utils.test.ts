@@ -68,6 +68,14 @@ describe('countOtherPlayers', () => {
 });
 
 describe('transcribeWithElevenLabs', () => {
+  it('says that an answer could not be read without quoting it', async () => {
+    process.env.ELEVENLABS_XI_API_KEY = 'test-key';
+    globalThis.fetch = vi.fn(async () => new Response('blue house')) as any;
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {});
+    await expect(transcribeWithElevenLabs(Buffer.from('RIFF'))).resolves.toBeNull();
+    expect(error.mock.calls).toEqual([['[ElevenLabs STT] Error:', 'the answer could not be read as JSON']]);
+  });
+
   const realFetch = globalThis.fetch;
   const realKey = process.env.ELEVENLABS_XI_API_KEY;
   afterEach(() => {
