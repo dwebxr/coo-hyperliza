@@ -35,13 +35,15 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - run: bun install --frozen-lockfile
+      - name: Install
+        id: install
+        run: bun install --frozen-lockfile
       - name: Tests
         run: bun run test
-      # Each check runs whether or not the one before it passed
+      # Each check runs once the install succeeded, whether or not the check before it passed
       - name: Type check
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run typecheck
       - name: Build
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build
