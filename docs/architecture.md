@@ -18,6 +18,7 @@ src/
 │   │   ├── turn-context.ts      # What a chat / voice / autonomous turn acts for
 │   │   ├── authorization.ts     # Who may ask for what; the autonomous action list
 │   │   ├── world-identity.ts    # Ranks as the world's server reports them
+│   │   ├── world-voice.ts       # Who is muted or has voice switched off, as the world's server reports it
 │   │   ├── world-chat.ts        # Chat provenance; the agent's own posts
 │   │   ├── chat-intake.ts       # Chat validation, rate limits and the turn queue
 │   │   ├── rate-limited-log.ts  # One log line per interval, with the count, for frequent drops

@@ -22,6 +22,7 @@ import { currentTurn, turnDelivered } from '../lib/turn-context';
 import { AgentLiveKit } from '../systems/liveKit';
 import { deliverReply } from '../session/deliver-reply';
 import { reportsPrivilegedAction } from '../lib/authorization';
+import { trackWorldVoice, worldVoice } from '../lib/world-voice';
 
 const PLAYED = { played: 'all' } as const;
 
@@ -368,7 +369,9 @@ function listening({
   // Everyone who speaks is a player in the world until they leave (or never was: `absent`)
   const gone = new Set<string>(absent);
   const events = new Events({});
-  const world = { livekit, events, entities: { player: { setSpeaking: vi.fn() }, getPlayer: (id: string) => (gone.has(id) ? undefined : { data: { id, name: id } }) } };
+  const network: Record<string, any> = {};
+  const world = { livekit, events, network, entities: { player: { setSpeaking: vi.fn() }, getPlayer: (id: string) => (gone.has(id) ? undefined : { data: { id, name: id } }) } };
+  trackWorldVoice(world);
   /** What the engine does when a player's entity is removed: the entity is gone, and 'leave' is emitted */
   const leave = (playerId: string) => {
     gone.add(playerId);
@@ -392,7 +395,7 @@ function listening({
   const state = () => ({ speakers: (manager as any).speakers.size, transcribing: (manager as any).transcribing.size, held: (manager as any).heldVoiceBytes });
   /** PCM seconds in each transcription request so far */
   const requests = () => useModel.mock.calls.map(([, wav]) => (wav.length - 44) / 96_000);
-  return { manager, session, budget, runtime, useModel, emit, say, state, requests, heard, sendMessage, world, leave, rejoin, events };
+  return { manager, session, budget, runtime, useModel, emit, say, state, requests, heard, sendMessage, world, network, leave, rejoin, events };
 }
 
 describe('VoiceManager voice input', () => {
@@ -602,6 +605,78 @@ describe('VoiceManager voice input', () => {
     await vi.advanceTimersByTimeAsync(0);
     await session.conversation.idle();
     expect(runtime.emitEvent).not.toHaveBeenCalled();
+  });
+
+  // What the world's server sends to silence p1, and to undo it
+  describe.each([
+    ['muted', (network: any, off: boolean) => network.onMute({ playerId: 'p1', muted: off })],
+    ['given the level disabled', (network: any, off: boolean) => network.onLiveKitLevel({ playerId: 'p1', level: off ? 'disabled' : null })],
+    ["silenced by the world's default level", (network: any, off: boolean) => network.onSettingsModified({ key: 'voice', value: off ? 'disabled' : 'spatial' })],
+  ])('a speaker who is %s', (_how, silence) => {
+    beforeEach(() => void vi.spyOn(console, 'info').mockImplementation(() => {}));
+
+    it('has what was buffered dropped at once, also when it is undone before their pause; what they say after counts', async () => {
+      const { say, network, useModel, heard, state, requests } = listening();
+      say('p1', loud(500));
+      expect(state().held).toBeGreaterThan(0);
+      silence(network, true);
+      expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
+      silence(network, false);
+      await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+      expect(useModel).not.toHaveBeenCalled();
+      say('p1', loud(300));
+      await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+      expect(requests()).toEqual([0.3]);
+      expect(heard).toHaveLength(1);
+    });
+
+    it('is not transcribed for audio that still arrives', async () => {
+      const { say, network, useModel } = listening();
+      silence(network, true);
+      say('p1', loud(500));
+      await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+      expect(useModel).not.toHaveBeenCalled();
+    });
+
+    it.each([false, true])('starts no turn for a transcript that was on its way (undone before it came back: %s)', async (undone) => {
+      let finish!: (text: string) => void;
+      const { say, network, session, heard } = listening({ transcribe: () => new Promise((resolve) => (finish = resolve)) });
+      say('p1', loud(300));
+      await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+      silence(network, true);
+      if (undone) silence(network, false);
+      finish('hello there');
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.conversation.stats().queued).toBe(0);
+      expect(heard).toEqual([]);
+    });
+
+    it.each([false, true])('starts no turn for a transcript that waited in the queue (undone before its turn: %s)', async (undone) => {
+      const { say, network, session, heard } = listening();
+      let finishChat!: () => void;
+      (session.messages as any).handleMessage = () => new Promise<void>((resolve) => (finishChat = resolve));
+      session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', kind: 'player', createdAt: '' });
+      say('p1', loud(300));
+      await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+      expect(session.conversation.waiting).toBe(1);
+      silence(network, true);
+      if (undone) silence(network, false);
+      finishChat();
+      await vi.advanceTimersByTimeAsync(0);
+      await session.conversation.idle();
+      expect(heard).toEqual([]);
+    });
+  });
+
+  it('goes on hearing the others when one speaker is muted, and nothing after stop() follows the world', async () => {
+    const { say, network, manager, heard, world } = listening();
+    say('p1', loud(300));
+    say('p2', loud(300));
+    network.onMute({ playerId: 'p1', muted: true });
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    expect(heard.map(({ speaker }) => speaker)).toEqual(['p2']);
+    manager.stop();
+    expect((worldVoice(world) as any).listeners.size).toBe(0);
   });
 
   it('stops the agent the moment a transcript that is a stop command addressed to it is admitted, before its turn', async () => {

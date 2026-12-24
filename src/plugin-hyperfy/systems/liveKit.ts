@@ -14,6 +14,7 @@ import { spawn } from 'node:child_process';
 import { childEnv } from '../lib/child-env';
 import { describeUrl } from '../lib/log-url';
 import { worldNet } from '../lib/net-policy';
+import { worldVoice } from '../lib/world-voice';
 import type { Played } from '../lib/playback';
 
 export interface LiveKitInitOptions {
@@ -199,6 +200,8 @@ export class AgentLiveKit extends System {
         const stream = new AudioStream(track);
         for await (const frame of stream) {
           if (!track.sid || this.room !== room) return;
+          // Muted, or voice switched off for them: their client may go on sending, nothing of it is kept
+          if (worldVoice(this.world)?.hears(participant.identity) === false) continue;
           const int16 = frame.data;
           try {
             (this as any).emit('audio', {

@@ -8,6 +8,8 @@ vi.mock('../hyperfy/src/core/loadPhysX.js', () => ({ loadPhysX: () => new Promis
 
 import { PHYSICS_INIT_TIMEOUT_MS, boundPhysicsInit, createAgentWorld } from './create-agent-world';
 import { destroyWorld } from '../lib/world-teardown';
+import { worldVoice } from '../lib/world-voice';
+import { cooWorldSnapshot } from '../test-support/world-packets';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -38,6 +40,33 @@ describe('starting the engine when PhysX cannot start', () => {
       expect(agentWorld.world.network.ws).toBeFalsy();
     } finally {
       destroyWorld(agentWorld.world);
+    }
+  });
+});
+
+describe("the world's voice settings", () => {
+  it('are followed from the packets the engine hands out: the snapshot before the voice room is joined, then each change', () => {
+    const { world } = createAgentWorld({ wsUrl: 'ws://127.0.0.1:9/ws', sandboxedScripts: false });
+    try {
+      const voice = worldVoice(world)!;
+      const heard = () => ['p1', 'p2', 'p3'].filter((id) => voice.hears(id));
+      const atJoin: string[][] = [];
+      world.livekit.deserialize = async () => void atJoin.push(heard());
+      const deliver = (handler: string, data: unknown) => {
+        world.network.enqueue(handler, data);
+        world.network.flush();
+      };
+      const livekit = { wsUrl: 'wss://lk.test', token: 't', levels: { p2: 'disabled' }, muted: new Set(['p1']) };
+      deliver('onSnapshot', { ...cooWorldSnapshot({ livekit }), entities: [] });
+      expect(atJoin).toEqual([['p3']]);
+      deliver('onMute', { playerId: 'p1', muted: false });
+      deliver('onLiveKitLevel', { playerId: 'p2', level: null });
+      expect(heard()).toEqual(['p1', 'p2', 'p3']);
+      deliver('onLiveKitLevel', { playerId: 'p3', level: 'global' });
+      deliver('onSettingsModified', { key: 'voice', value: 'disabled' });
+      expect(heard()).toEqual(['p3']);
+    } finally {
+      destroyWorld(world);
     }
   });
 });

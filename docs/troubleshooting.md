@@ -15,6 +15,7 @@ Start with the agent's log: most of these have a line of their own there.
 
 ## Voice Input Ignored
 - The log says `No TRANSCRIPTION model`: set `ELEVENLABS_XI_API_KEY`, and give the key the `speech_to_text` permission
+- Coo does not listen to a player the world has muted, or whose voice level there is `disabled`: check the player's mute and the world's voice setting in the world
 
 ## Agent Joins as a Guest, Without Its Rank or Avatar
 - The log says `[Hyperfy] No session token on this connection`: `WS_URL` is a `ws://` or `http://` URL of a host that is not written as `localhost`, a loopback or a private address (a name that only resolves to one does not count), so the token would travel readable. Use `wss://`, or the host's private IP address on your own network.

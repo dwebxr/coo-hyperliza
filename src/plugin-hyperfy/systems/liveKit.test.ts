@@ -73,6 +73,8 @@ vi.mock('@livekit/rtc-node', () => {
 import { AgentLiveKit } from './liveKit';
 import { NetPolicy, installWorldNet } from '../lib/net-policy';
 import { PUBLIC_ADDRESS } from '../test-support/net';
+import { trackWorldVoice } from '../lib/world-voice';
+import { cooWorldSnapshot } from '../test-support/world-packets';
 
 const opts = { wsUrl: 'wss://lk.test', token: 't' };
 /** A world whose own host is lk.test (WS_URL wss://lk.test/ws) */
@@ -519,10 +521,10 @@ describe('AgentLiveKit and the audio of other participants', () => {
   afterEach(() => vi.restoreAllMocks());
 
   /** A joined AgentLiveKit, what it emitted as 'audio', and the handler it wired for subscribed tracks */
-  async function listening() {
+  async function listening(world: object = worldOnLk()) {
     rooms.length = 0;
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const livekit = new AgentLiveKit(worldOnLk());
+    const livekit = new AgentLiveKit(world);
     const joining = livekit.deserialize(opts);
     await vi.waitFor(() => expect(rooms).toHaveLength(1));
     rooms[0].resolveConnect();
@@ -565,6 +567,31 @@ describe('AgentLiveKit and the audio of other participants', () => {
       '[LiveKit] Handling the audio of bob failed (further failures on this track are not logged): handler broke',
       '[LiveKit] The audio track of bob ended with an error: stream broke',
     ]);
+  });
+
+  it('emits no frame of someone while the world has them muted or voice switched off for them, on a track that goes on', async () => {
+    const network: Record<string, any> = {};
+    const world = Object.assign(worldOnLk(), { network });
+    trackWorldVoice(world);
+    const { heard, subscribed } = await listening(world);
+    network.onSnapshot(cooWorldSnapshot({ livekit: { wsUrl: opts.wsUrl, token: 't', levels: { bob: 'disabled' }, muted: new Set(['alice']) } }));
+    const frame = (n: number) => ({ data: new Int16Array([n]) });
+    const said = async (identity: string) => {
+      heard.length = 0;
+      await subscribed({ kind: 1, sid: `TR_${identity}`, async *frames() {
+        yield frame(1);
+        network.onMute({ playerId: 'alice', muted: false });
+        network.onLiveKitLevel({ playerId: 'bob', level: null });
+        yield frame(2);
+        network.onMute({ playerId: 'alice', muted: true });
+        network.onLiveKitLevel({ playerId: 'bob', level: 'disabled' });
+        yield frame(3);
+      } }, {}, { identity });
+      return heard.map(({ buffer }) => buffer.readInt16LE(0));
+    };
+    expect(await said('alice')).toEqual([2]);
+    expect(await said('bob')).toEqual([2]);
+    expect(await said('carol')).toEqual([1, 2, 3]);
   });
 
   it('emits no frame of a room that was left, also when its track goes on yielding', async () => {

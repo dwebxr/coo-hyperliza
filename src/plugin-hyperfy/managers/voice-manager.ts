@@ -11,6 +11,7 @@ import type { PlaybackOutcome } from "../systems/liveKit";
 import type { Played } from "../lib/playback";
 import { oneLine, shownName, truncateCodePoints } from "../lib/text";
 import { errorText } from "../lib/error-text";
+import { worldVoice } from "../lib/world-voice";
 import { CHAT_BODY_MAX_CODE_POINTS, CHAT_ID_MAX_LENGTH, type ChatTurn, type ReceivedChatMessage } from "../lib/chat-intake";
 
 type LiveKitAudioData = {
@@ -60,6 +61,8 @@ const VOICE_DROP_LOG_INTERVAL_MS = 10_000;
 // before that, and reported as partly spoken
 export const MAX_SPOKEN_CODE_POINTS = 600;
 
+const DROPPED_TRANSCRIPT = '[VoiceManager] Dropping a transcript: its speaker left, was muted or had voice switched off after saying it';
+
 interface Utterance {
   buffers: Buffer[];
   bytes: number;
@@ -100,11 +103,13 @@ export class VoiceManager {
   private transcribing: Set<string> = new Set();
   private leaveListener: ((data: unknown) => void) | null = null;
   private leaveSource: any = null;
+  private stopFollowingVoice: (() => void) | null = null;
   /**
-   * Each speaker's presence since they last left (the engine's 'leave'): a token taken when an
-   * utterance goes to transcription, which must still be the speaker's when the transcript comes
-   * back and again when its turn starts. Leaving drops it, so the same id rejoining is a new
-   * presence. One entry per speaker heard and not gone since.
+   * Each speaker's presence since they last left (the engine's 'leave') or were muted or had voice
+   * switched off (lib/world-voice.ts): a token taken when an utterance goes to transcription, which
+   * must still be the speaker's when the transcript comes back and again when its turn starts.
+   * Leaving or a mute drops it, so the same id rejoining, or unmuted, is a new presence. One entry
+   * per speaker heard and not gone since.
    */
   private presence = new Map<string, object>();
   /** PCM bytes held: buffered for all speakers, plus what is being transcribed. */
@@ -151,12 +156,14 @@ export class VoiceManager {
     // someone no longer in the world starts no turn (processTranscription).
     this.leaveListener = (data: unknown) => {
       const playerId = (data as { playerId?: unknown } | null)?.playerId;
-      if (typeof playerId !== 'string') return;
-      this.discard(playerId);
-      this.presence.delete(playerId);
+      if (typeof playerId === 'string') this.forget(playerId);
     };
     this.leaveSource = world.events;
     this.leaveSource?.on?.('leave', this.leaveListener);
+    // Likewise for whoever the world mutes or switches voice off for
+    this.stopFollowingVoice = worldVoice(world)?.onChange(() => {
+      for (const playerId of new Set([...this.speakers.keys(), ...this.presence.keys()])) if (!this.mayHear(playerId)) this.forget(playerId);
+    }) ?? null;
   }
 
   /**
@@ -173,6 +180,8 @@ export class VoiceManager {
     if (this.leaveListener) this.leaveSource?.off?.('leave', this.leaveListener);
     this.leaveSource = null;
     this.leaveListener = null;
+    this.stopFollowingVoice?.();
+    this.stopFollowingVoice = null;
     for (const participant of [...this.speakers.keys()]) this.discard(participant);
     this.presence.clear();
     this.isSpeaking = false;
@@ -269,6 +278,18 @@ export class VoiceManager {
     this.heldVoiceBytes -= utterance.bytes;
   }
 
+  /** Drops what a speaker said that no turn has begun for: buffered, being transcribed, or waiting its turn. */
+  private forget(participant: string): void {
+    this.discard(participant);
+    this.presence.delete(participant);
+  }
+
+  /** Whether the world lets `participant` be heard: not muted, voice not switched off (lib/world-voice.ts) */
+  private mayHear(participant: string): boolean {
+    const world = this.session.world;
+    return !world || worldVoice(world)?.hears(participant) !== false;
+  }
+
   /** Everyone held: speakers whose speech waits, and speakers being transcribed (each counted once). */
   private heldSpeakers(): number {
     let held = this.speakers.size;
@@ -315,9 +336,9 @@ export class VoiceManager {
     utterance.timer = null;
     this.speakers.delete(participant);
     const world = this.session.world;
-    // Nobody who is not a player in the world now is transcribed (that costs money), and nothing
-    // too short to be a word (MIN_UTTERANCE_BYTES)
-    if (this.stopped || !world || utterance.bytes < MIN_UTTERANCE_BYTES || !world.entities?.getPlayer?.(participant)) {
+    // Nobody who is not a player in the world now, or may not be heard, is transcribed (that costs
+    // money), and nothing too short to be a word (MIN_UTTERANCE_BYTES)
+    if (this.stopped || !world || !this.mayHear(participant) || utterance.bytes < MIN_UTTERANCE_BYTES || !world.entities?.getPlayer?.(participant)) {
       this.heldVoiceBytes -= utterance.bytes;
       return;
     }
@@ -335,9 +356,9 @@ export class VoiceManager {
     return token;
   }
 
-  /** Whether `participant` is the same presence that `token` was taken from, and in the world */
+  /** Whether `participant` is the same presence that `token` was taken from, in the world, and may be heard */
   private stillPresent(participant: string, token: object): boolean {
-    return this.presence.get(participant) === token && !!this.session.world?.entities?.getPlayer?.(participant);
+    return this.presence.get(participant) === token && this.mayHear(participant) && !!this.session.world?.entities?.getPlayer?.(participant);
   }
 
   private async processTranscription(participant: string, utterance: Utterance, presence: object) {
@@ -375,10 +396,11 @@ export class VoiceManager {
     // digit, however short ("ok", "no", はい)
     if (!WORD.test(text)) return;
     // Only someone who is in the world now, and has been since they said it: a speaker who left
-    // while being transcribed starts no turn, also when they have come back under the same id
+    // while being transcribed starts no turn, also when they have come back under the same id.
+    // Nor does one who was muted or had voice switched off meanwhile, also when that was undone
     const speaker = this.session.world?.entities?.getPlayer?.(participant);
     if (!speaker || !this.stillPresent(participant, presence)) {
-      logger.info('[VoiceManager] Dropping a transcript: its speaker left after saying it');
+      logger.info(DROPPED_TRANSCRIPT);
       return;
     }
     console.log("[VOICE MANAGER] Transcription: ", text)
@@ -403,9 +425,9 @@ export class VoiceManager {
   /** One transcript as a voice turn of its speaker. `slot`: the queue's turn (see MessageManager.handleMessage). */
   private async handleTranscript(msg: ReceivedChatMessage, slot: ChatTurn, presence: object): Promise<void> {
     const playerId = msg.fromId as UUID;
-    // Someone who left while their transcript waited in the queue is not answered, back or not
+    // Someone who left or was muted while their transcript waited is not answered, back or not
     if (!this.stillPresent(playerId, presence)) {
-      logger.info('[VoiceManager] Dropping a transcript: its speaker left after saying it');
+      logger.info(DROPPED_TRANSCRIPT);
       return;
     }
     await this.session.runTurn(

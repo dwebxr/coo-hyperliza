@@ -12,6 +12,7 @@ import { type WorldProtocol, adaptToWorldProtocol } from '../lib/world-protocol'
 import { worldHttpOrigin } from '../lib/world-url'
 import { installWorldChat } from '../lib/world-chat'
 import { trackWorldIdentity } from '../lib/world-identity'
+import { trackWorldVoice } from '../lib/world-voice'
 import { describeSceneEditsMode, readSceneEditsMode } from '../lib/authorization'
 import { createWorldScripts } from '../lib/script-api'
 
@@ -67,6 +68,8 @@ export function createAgentWorld({ wsUrl, sandboxedScripts }: { wsUrl: string; s
   const protocol = adaptToWorldProtocol(world.network, () => engine.storage.get('authToken'))
   // Ranks and account ids as the world's server reports them (lib/authorization.ts reads them)
   trackWorldIdentity(world)
+  // Who is muted or has voice switched off (systems/liveKit.ts and managers/voice-manager.ts read it)
+  trackWorldVoice(world)
   // Only chat the server sent becomes a turn; chat.add never broadcasts (lib/world-chat.ts)
   installWorldChat(world)
   const sceneEdits = readSceneEditsMode(process.env)
