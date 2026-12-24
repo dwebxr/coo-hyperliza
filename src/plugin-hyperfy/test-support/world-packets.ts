@@ -70,12 +70,17 @@ export function cooWorldSnapshot({
 
 /** What coo-world broadcasts for a chat message: rebuilt server-side, sender and time from the socket. */
 export function cooWorldChat(id: string, fromId: string, from: string, body: string, createdAt = new Date().toISOString()) {
-  return { id, from, fromId, body, createdAt };
+  return { id, kind: 'player' as const, from, fromId, body, createdAt };
 }
 
-/** A world notice (tips, server messages): no sender. */
+/** A tip announcement as coo-world sends it (src/server/network/tips.js): of kind 'tip', no sender. */
 export function worldNotice(id: string, body: string, createdAt = new Date().toISOString()) {
-  return { id, body, createdAt };
+  return { id, kind: 'tip' as const, from: null, fromId: null, body, createdAt };
+}
+
+/** A script's line as coo-world relays it from a visitor's connection (ServerNetwork.js onAppChat): of kind 'app', no sender, `via`. */
+export function appLine(id: string, body: string, createdAt = new Date().toISOString()) {
+  return { id, kind: 'app' as const, app: 'Sign', from: null, fromId: null, body, via: { id: 'p1', name: 'Alice' }, createdAt };
 }
 
 /** Upstream Hyperfy: `roles`, no `rank`, no `hasAdminCode`. */

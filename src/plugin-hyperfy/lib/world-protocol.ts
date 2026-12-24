@@ -7,7 +7,7 @@ import { PacketOverLimit, PacketRefused, decodeServerFrame } from './packet-deco
 
 /**
  * The network protocol of coo-world (github.com/dwebxr/coo-world, src/core/packets.js as of
- * dbae3cf: protocol version 2 with the wallet and tip packets appended), spoken by the agent's
+ * 9e0bf78: protocol version 2 with the wallet, tip and appChat packets appended), spoken by the agent's
  * older engine through adaptToWorldProtocol.
  *
  * The world kicks clients whose socket URL lacks `v=<PROTOCOL_VERSION>` ('outdated'), silently
@@ -73,6 +73,9 @@ export const PACKET_NAMES = [
   'evmTipIntent',
   'evmTip',
   'evmTipStatus',
+  // client -> server only (a client script's broadcast line): the agent never sends it, and what the
+  // world relays of one arrives as chatAdded of kind 'app'
+  'appChat',
 ] as const;
 
 // What the world sends is read by lib/packet-decode.ts (msgpackr's format, under limits).
@@ -375,7 +378,7 @@ export const MAX_QUEUED_PACKETS = 4096;
 export const MAX_QUEUED_BYTES = 4 * MAX_SERVER_FRAME_BYTES;
 // What one decoded value is counted as while it waits: about what a small array or object costs
 export const QUEUED_NODE_BYTES = 32;
-// A chat message as readChatMessage leaves it: 500 code points of body and four short fields
+// A chat message as readChatMessage leaves it: 500 code points of body and five short fields
 const QUEUED_CHAT_BYTES = 4096;
 // Close code the agent gives a connection it ends because the world sent more than it can take
 export const QUEUE_OVERFLOW_CLOSE_CODE = 4000;

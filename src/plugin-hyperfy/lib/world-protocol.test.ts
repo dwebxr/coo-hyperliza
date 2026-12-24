@@ -110,7 +110,7 @@ class FakeWebSocket {
 describe('world protocol table', () => {
   it("numbers packets as the world does: coo-world's table, every position, and the engine's own names in the same order", () => {
     expect(PROTOCOL_VERSION).toBe(2);
-    // coo-world src/core/packets.js as of 2d6cba2, in order: a packet's id is its position
+    // coo-world src/core/packets.js as of 9e0bf78, in order: a packet's id is its position
     // prettier-ignore
     expect(PACKET_NAMES).toEqual([
       'snapshot', 'command', 'chatAdded', 'chatCleared', 'blueprintAdded', 'blueprintModified', 'entityAdded', 'entityModified',
@@ -118,6 +118,7 @@ describe('world protocol table', () => {
       'spawnModified', 'modifyRank', 'kick', 'ai', 'ping', 'pong', 'requestBuilderByToken', 'revokeBuilderByToken',
       'requestBuilderNonce', 'builderNonce', 'walletStatus', 'tokenBalanceRequest', 'tokenBalance', 'requestBuilderRecheck', 'requestEvmNonce', 'evmNonce',
       'requestEvmVerify', 'evmWalletStatus', 'revokeEvmWallet', 'setEvmTipReceive', 'requestEvmTipIntent', 'evmTipIntent', 'evmTip', 'evmTipStatus',
+      'appChat',
     ]);
     // The bundled engine's table (its packets.js): each of its names is in the world's, in the same order
     // prettier-ignore
@@ -577,7 +578,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
       for (const [method, msg] of network.queue) {
         expect(method).toBe('onChatAdded');
         expect(Array.from(msg.body)).toHaveLength(500);
-        expect(Object.keys(msg).sort()).toEqual(['body', 'createdAt', 'from', 'fromId', 'id']);
+        expect(Object.keys(msg).sort()).toEqual(['body', 'createdAt', 'from', 'fromId', 'id', 'kind']);
       }
       // One that is not a chat message does not wait at all
       vi.spyOn(console, 'warn').mockImplementation(() => {});

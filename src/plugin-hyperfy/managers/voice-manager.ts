@@ -392,6 +392,7 @@ export class VoiceManager {
         body: text,
         fromId: participant,
         from: shownName(speaker.data?.name) || null,
+        kind: 'player',
         createdAt: new Date().toISOString(),
       },
       (msg, slot) => this.handleTranscript(msg, slot, presence)

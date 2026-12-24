@@ -51,7 +51,7 @@ import { Packr, unpack } from 'msgpackr';
 import { currentTurn } from './lib/turn-context';
 import type { ConnectionSession } from './session/connection-session';
 import { sessionFor } from './test-support/session';
-import { cooWorldChat, cooWorldSnapshot, worldNotice } from './test-support/world-packets';
+import { appLine, cooWorldChat, cooWorldSnapshot, worldNotice } from './test-support/world-packets';
 import { generatePrivateKey, privateKeyToAccount } from 'viem/accounts';
 import { createSiweMessage } from 'viem/siwe';
 import { verifyMessage } from 'viem';
@@ -558,10 +558,15 @@ describe('HyperfyService chat provenance', () => {
     const handleMessage = vi.spyOn(manager, 'handleMessage');
     s.start();
 
+    // App lines the world relayed are shown in the chat history and neither thanked for nor counted
+    for (let i = 0; i < 20; i++) world.network.onChatAdded(appLine(`a${i}`, 'Bob tipped Coo 5 JPYC'));
     world.network.onChatAdded(worldNotice('n1', 'Alice tipped Coo 100 JPYC'));
     world.network.onChatAdded(net('m1', 'p1'));
     await vi.waitFor(() => expect(handleMessage).toHaveBeenCalledTimes(2));
     await s.conversation.idle();
+    expect(handleMessage.mock.calls.map(([msg]) => msg.id)).toEqual(['n1', 'm1']);
+    expect(s.conversation.stats()).toMatchObject({ queued: 2, handled: 2, rateLimited: 0 });
+    expect(world.chat.msgs.filter((m: any) => m.kind === 'app')).toHaveLength(20);
     walletOf(s).stop();
 
     expect(sent.filter(([name]) => name === 'chatAdded')).toEqual([['chatAdded', expect.objectContaining({ fromId: 'coo', body: expect.stringContaining('Aliceさん、100 JPYCの投げゼニ') })]]);
@@ -602,7 +607,7 @@ describe('HyperfyService chat provenance', () => {
       }
     });
 
-    /** The two bodies coo-world writes for a confirmed tip (ServerNetwork.js tipConfirmed, its shown() included) */
+    /** The two bodies coo-world writes for a confirmed tip (src/server/network/tips.js tipConfirmed, its shown() included) */
     const cooWorldTipBodies = (fromName: string, toName: string, amount: string, symbol: string) => {
       const shown = (name: unknown) => {
         const text = String(name ?? '')
@@ -1508,7 +1513,7 @@ describe('HyperfyService and the session of each connection', () => {
     const queued = session.conversation.stats().queued;
     world.network.onChatAdded(net('after-stop', 'p3'));
     expect(session.conversation.stats().queued).toBe(queued);
-    expect(session.conversation.accept({ id: 'direct', body: 'x', fromId: 'p3', from: 'P3', createdAt: '' })).toBe('stopped');
+    expect(session.conversation.accept({ id: 'direct', body: 'x', fromId: 'p3', from: 'P3', kind: 'player', createdAt: '' })).toBe('stopped');
     // The agent neither posts nor speaks nor shows an emote for it any more
     world.entities.player.data.effect = undefined;
     session.emotes.playEmote('TALK');

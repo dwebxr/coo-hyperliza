@@ -541,7 +541,7 @@ describe('VoiceManager voice input', () => {
     // A chat turn in progress: what was said meanwhile waits behind it
     let finishChat!: () => void;
     (session.messages as any).handleMessage = () => new Promise<void>((resolve) => (finishChat = resolve));
-    session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', createdAt: '' });
+    session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', kind: 'player', createdAt: '' });
     say('p1', loud(300));
     say('p2', loud(300));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
@@ -584,7 +584,7 @@ describe('VoiceManager voice input', () => {
     runtime.emitEvent = vi.fn().mockResolvedValue(undefined);
     let finishChat!: () => void;
     (session.messages as any).handleMessage = () => new Promise<void>((resolve) => (finishChat = resolve));
-    session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', createdAt: '' });
+    session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', kind: 'player', createdAt: '' });
     say('p1', loud(300));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     expect(session.conversation.waiting).toBe(1);
@@ -603,7 +603,7 @@ describe('VoiceManager voice input', () => {
     // A chat turn in progress: the transcript waits behind it, but its stop does not
     let finishChat!: () => void;
     (session.messages as any).handleMessage = () => new Promise<void>((resolve) => (finishChat = resolve));
-    session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', createdAt: '' });
+    session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', kind: 'player', createdAt: '' });
     say('p1', loud(300));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     expect(session.conversation.waiting).toBe(1);
