@@ -83,6 +83,7 @@ const contract = {
   chat: {
     kinds: [...chat.CHAT_KINDS],
     bodyLength: chat.CHAT_BODY_MAX_LENGTH,
+    emojiBodyLength: chat.chatEnvelope({ id: 'x', body: '😀'.repeat(1000) }).body.length,
     idLength: chat.chatEnvelope({ id: 'x'.repeat(1000), body: 'x' }).id.length,
   },
   blueprints: outcomes(cases.BLUEPRINTS, (data) => {

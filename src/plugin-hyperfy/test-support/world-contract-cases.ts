@@ -154,8 +154,9 @@ export const PACKETS: Record<string, [name: string, data: unknown]> = Object.fro
         : ([
             [`${name} of ${nodes} values`, [name, zeros(rest)]],
             [`${name} of ${nodes + 1} values`, [name, zeros(rest + 1)]],
-            [`${name} of ${nodes} values in a map`, [name, [map((rest - 1) / 2)]]],
-            [`${name} of ${nodes + 1} values in a map`, [name, [map((rest - 1) / 2), 0]]],
+            // A map of ten: itself, its keys and its values
+            [`${name} of ${nodes} values, some in a map`, [name, [...zeros(rest - 21), map(10)]]],
+            [`${name} of ${nodes + 1} values, some in a map`, [name, [...zeros(rest - 20), map(10)]]],
             // Four each: 4 × (rest / 4 rounded down), and the remainder as zeros
             [`${name} of ${nodes} values with binary ones`, [name, [...zeros(Math.floor(rest / 4)).map(() => new Uint8Array(1)), ...zeros(rest % 4)]]],
             [`${name} of ${nodes + 1} values with binary ones`, [name, [...zeros(Math.floor(rest / 4)).map(() => new Uint8Array(1)), ...zeros((rest % 4) + 1)]]],
@@ -163,13 +164,14 @@ export const PACKETS: Record<string, [name: string, data: unknown]> = Object.fro
       [`${name} of lists 30 deep`, [name, lists(30)]],
       [`${name} of lists 31 deep`, [name, lists(31)]],
       [`${name} of lists 32 deep`, [name, lists(32)]],
+      [`${name} of maps 30 deep`, [name, nested(30)]],
       [`${name} of maps 31 deep`, [name, nested(31)]],
       [`${name} of maps 32 deep`, [name, nested(32)]],
     ];
   })
 );
 
-/** An outcome as the contract file keeps it: a long value by its digest alone, what is not JSON as text saying so. */
+/** An outcome as the contract file keeps it: a long value by its digest alone, undefined, NaN and Infinity (which JSON drops) as text. */
 export function outcome(value: unknown): unknown {
   const sorted = (_key: string, item: unknown) =>
     item === undefined || (typeof item === 'number' && !Number.isFinite(item)) ? `<${item}>` : item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1))) : item;

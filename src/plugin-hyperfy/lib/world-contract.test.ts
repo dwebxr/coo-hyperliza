@@ -54,6 +54,8 @@ describe(`the protocol of coo-world ${contract.commit.slice(0, 7)}`, () => {
       expect(outgoingPacketProblem(name, textFor(byteLimit + 1)), name).toContain(`more than the ${byteLimit}`);
       const nodeLimit = (nodes as Record<string, number>)[name] ?? defaultNodes;
       if (byteLimit < nodeLimit + 5) continue;
+      // The packet's list and its two elements count too
+      expect(outgoingPacketProblem(name, new Array(nodeLimit - 3).fill(0)), name).toBeNull();
       expect(outgoingPacketProblem(name, new Array(nodeLimit - 2).fill(0)), name).toContain(`more than the ${nodeLimit} values`);
     }
   });
@@ -80,6 +82,7 @@ describe(`the protocol of coo-world ${contract.commit.slice(0, 7)}`, () => {
     // The world counts UTF-16 units, as what the agent posts is cut. What it reads it counts in code
     // points, of which a body the world sends never has more
     expect(WORLD_CHAT_MAX_LENGTH).toBe(contract.chat.bodyLength);
+    expect(contract.chat.emojiBodyLength).toBe(contract.chat.bodyLength);
     expect(CHAT_BODY_MAX_CODE_POINTS).toBeGreaterThanOrEqual(contract.chat.bodyLength);
   });
 });
