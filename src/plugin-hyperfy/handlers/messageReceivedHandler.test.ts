@@ -96,7 +96,7 @@ describe('messageReceivedHandler and a turn that may no longer act', () => {
     expect(() => older!.assertLive()).toThrow('a newer message took its place');
   });
 
-  it('cancels it also when the model then says not to answer: nothing is recorded for it', async () => {
+  it('cancels it also when the model then says not to answer: no decision to ignore is recorded for it', async () => {
     const { runtime, message } = setup({ embeddingModel: false });
     // Said to nobody in particular, so the model is asked whether to answer
     message.content = { text: 'nice weather' };
@@ -125,16 +125,18 @@ describe('messageReceivedHandler tells core of a run', () => {
   const ended = { endTime: expect.any(Number), duration: expect.any(Number) };
 
   it.each([
-    ['a turn that answered', () => {}, { status: 'completed' }],
-    ['a message in a muted room', (runtime: any) => runtime.getParticipantUserState.mockResolvedValue('MUTED'), { status: 'completed' }],
-    ['a turn that failed', (runtime: any) => runtime.composeState.mockRejectedValue(new Error('no state')), { status: 'error', error: 'no state' }],
-  ] as const)('once when it starts and once when it ended: %s', async (_what, arrange, end) => {
+    ['a turn that answered', () => {}, { status: 'completed' }, 1],
+    ['a message in a muted room', (runtime: any) => runtime.getParticipantUserState.mockResolvedValue('MUTED'), { status: 'completed' }, 0],
+    ['a turn that failed', (runtime: any) => runtime.composeState.mockRejectedValue(new Error('no state')), { status: 'error', error: 'no state' }, 0],
+  ] as const)('once when it starts and once when it ended: %s', async (_what, arrange, end, plansRun) => {
     const { runtime, message } = setup({ embeddingModel: false });
     // Not by name: a muted room answers to that
     message.content.text = 'hello';
     arrange(runtime);
-    const onComplete = vi.fn();
+    // Told last, after the run has ended
+    const onComplete = vi.fn(() => expect(runtime.emitEvent).toHaveBeenLastCalledWith('RUN_ENDED', expect.anything()));
     await messageReceivedHandler({ runtime, message, callback: vi.fn(), onComplete } as any);
+    expect(runtime.processActions).toHaveBeenCalledTimes(plansRun);
     expect(runtime.emitEvent.mock.calls).toEqual([
       ['RUN_STARTED', { ...shared(runtime, message), status: 'started' }],
       ['RUN_ENDED', { ...shared(runtime, message), ...ended, ...end }],

@@ -195,9 +195,7 @@ export const messageReceivedHandler = async ({
     const runId = asUUID(crypto.randomUUID());
     const startTime = Date.now();
     // Every message the Hyperfy managers hand over has an id; core's run events require one
-    const messageId = message.id as UUID;
-
-    const run = { runtime, runId, messageId, roomId: message.roomId, entityId: message.entityId, startTime, source: 'messageHandler' };
+    const run = () => ({ runtime, runId, messageId: message.id as UUID, roomId: message.roomId, entityId: message.entityId, startTime, source: 'messageHandler' });
 
     // Whether this is still the latest response ID for this agent+room. Turns of one connection run
     // one at a time (lib/chat-intake.ts), so a newer one only starts while this one runs when this
@@ -215,7 +213,7 @@ export const messageReceivedHandler = async ({
       }
     };
 
-    await runtime.emitEvent(EventType.RUN_STARTED, { ...run, status: 'started' });
+    await runtime.emitEvent(EventType.RUN_STARTED, { ...run(), status: 'started' });
 
     let runError: string | undefined;
     // Set by the Hyperfy message/voice managers
@@ -434,7 +432,7 @@ export const messageReceivedHandler = async ({
     } finally {
       // Emitted on every path, including early returns (muted room, superseded response)
       await runtime.emitEvent(EventType.RUN_ENDED, {
-        ...run,
+        ...run(),
         status: runError ? 'error' : 'completed',
         endTime: Date.now(),
         duration: Date.now() - startTime,

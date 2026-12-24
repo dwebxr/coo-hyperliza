@@ -7,11 +7,11 @@ What costs money is Claude (every reply, decision and look), text-to-speech (Ele
 | Variable | Default | Notes |
 |---|---|---|
 | `AUTONOMY_TICK_MIN_SEC`, `AUTONOMY_TICK_MAX_SEC` | `15`, `30` | Time between autonomous steps. Most steps are scripted (patrol/wander, wave at newcomers, look around) and cost nothing. A value that is not a number above 0 is logged and replaced by the default (it does not stop the start); a maximum below the minimum becomes the minimum |
-| `AUTONOMY_AI_MIN_INTERVAL_SEC` | `120` | Least time between steps where Claude decides what to do (talk to someone, mention a product). Also counted from the end of the last chat or voice message the agent handled, whether it answered or not; `0` = no minimum |
+| `AUTONOMY_AI_MIN_INTERVAL_SEC` | `120` | Least time between steps where Claude decides what to do (talk to someone, mention a product). Also counted from the end of the last chat or voice message the agent handled (or from when its turn was cancelled), whether it answered or not; `0` = no minimum |
 | `AUTONOMY_AI_MAX_PER_HOUR` | `20` | Claude-decided steps per hour, counted when a step starts (one that fails or that the Claude limit refuses still counts); `0` = scripted behavior only |
 | `PATROL_POINTS` | (wander) | Patrol route as `x,z; x,z; ...` world coordinates. A malformed entry is skipped with a warning. Without it the agent wanders within 6 m of where it stood at its first scripted step after connecting (normally the spawn point) |
 
-For 90 seconds after the last chat or voice message it handled (answered or not), the agent stays where it is instead of walking off. Without other players the loop only re-checks every 60-120 seconds.
+For 90 seconds after the last chat or voice message it handled (answered or not; from when its turn ended or was cancelled), the agent stays where it is instead of walking off. Without other players the loop only re-checks every 60-120 seconds.
 
 **Usage limits** (empty = no limit, `0` = that use is off; rolling windows over the last hour / 24 hours):
 

@@ -204,7 +204,7 @@ describe('a turn that outlives its slot', () => {
 });
 
 describe('a turn that is stuck on something that does not follow its signal', () => {
-  it.each(['ensureConnection', 'composeState'] as const)('counts as message activity until its slot runs out, not longer (%s never answers)', async (method) => {
+  it.each(['ensureConnection', 'composeState'] as const)('counts as message activity until its slot runs out, not longer (%s answers only after it)', async (method) => {
     const on = scene();
     const agent = connected(on, { [ModelType.TEXT_LARGE]: plan('REPLY', 'Too late') });
     let answer!: (value: any) => void;
@@ -220,6 +220,22 @@ describe('a turn that is stuck on something that does not follow its signal', ()
     await vi.advanceTimersByTimeAsync(60_000);
     expect(on.posted()).toEqual([]);
     expect(agentActivityLock.isActive()).toBe(false);
+  });
+
+  it('has no other time limit: an hour later core was told of no end and no failure, and then of one end', async () => {
+    const on = scene();
+    const agent = connected(on, { [ModelType.TEXT_LARGE]: plan('REPLY', 'Too late') });
+    const emitted = vi.spyOn(agent.runtime, 'emitEvent');
+    const runs = () => emitted.mock.calls.map(([name]) => String(name)).filter((name) => name.startsWith('RUN_'));
+    let answer!: (value: any) => void;
+    vi.spyOn(agent.runtime, 'composeState').mockReturnValue(new Promise((resolve) => (answer = resolve)));
+    agent.say('Coo, hello');
+    await vi.advanceTimersByTimeAsync(CHAT_TURN_SLOT_MS + 61 * 60_000);
+    expect(runs()).toEqual(['RUN_STARTED']);
+    expect(vi.mocked(console.warn).mock.calls.filter(([line]) => /Handling message .* failed/.test(String(line)))).toEqual([]);
+    answer({ values: {}, data: {}, text: '' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(runs()).toEqual(['RUN_STARTED', 'RUN_ENDED']);
   });
 
   it('counts no longer than its connection', async () => {
