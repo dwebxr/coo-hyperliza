@@ -44,15 +44,20 @@ describe('SessionTokens', () => {
     expect(tokens.get('https://a.test:8443')).toBeNull();
   });
 
-  it('takes the token saved before tokens were kept per world as that of the first world asked for, and of no other', () => {
+  it('takes the token saved before tokens were kept per world as that of the world it is told, once, and of no other', () => {
     const storage = storageWith({ authToken: 'old-token', prefs: { ui: 1 } });
     const tokens = new SessionTokens(storage);
-    expect(tokens.get(A)).toBe('old-token');
-    expect(tokens.get(B)).toBeNull();
+    // Asking for a token takes nothing over
+    expect([tokens.get(A), tokens.get(B)]).toEqual([null, null]);
+    expect(storage.files).toEqual([]);
+    tokens.takeOver(A);
+    tokens.takeOver(B);
+    expect([tokens.get(A), tokens.get(B)]).toEqual(['old-token', null]);
     // One write. The old value stays where an older version looks for it
     expect(storage.files).toEqual([{ authToken: 'old-token', authTokens: { [A]: 'old-token' }, prefs: { ui: 1 } }]);
-    // The next process, at either world first
+    // The next process, with another WS_URL
     const next = new SessionTokens(storage);
+    next.takeOver(B);
     expect([next.get(B), next.get(A)]).toEqual([null, 'old-token']);
     expect(logged()).toContain(A);
     expect(logged()).not.toContain('old-token');
@@ -62,11 +67,20 @@ describe('SessionTokens', () => {
     // As an older version leaves it when it ran in between: whose the value is cannot be told
     const storage = storageWith({ authToken: 'later-guest', authTokens: { [A]: 'token-a' } });
     const tokens = new SessionTokens(storage);
-    expect(tokens.get(B)).toBeNull();
-    expect(tokens.get(A)).toBe('token-a');
+    tokens.takeOver(B);
+    tokens.takeOver(A);
+    expect([tokens.get(A), tokens.get(B)]).toEqual(['token-a', null]);
     tokens.save(B, 'token-b');
     expect(storage.data()).toEqual({ authToken: 'later-guest', authTokens: { [A]: 'token-a', [B]: 'token-b' } });
-    expect(new SessionTokens(storageWith({ authToken: 'x', authTokens: 'damaged' })).get(A)).toBeNull();
+  });
+
+  it('writes nothing when the token is the one it has, or when there is none to take over', () => {
+    const storage = storageWith({ authTokens: { [A]: 'token-a' } });
+    new SessionTokens(storage).save(A, 'token-a');
+    const empty = storageWith();
+    new SessionTokens(empty).takeOver(A);
+    expect([storage.files, empty.files]).toEqual([[], []]);
+    expect(logged()).toBe('');
   });
 
   it.each([undefined, null, '', 7, {}])('does not store %j as a token: what is saved stays', (value) => {
@@ -76,7 +90,9 @@ describe('SessionTokens', () => {
   });
 
   it.each([7, { a: 1 }, ''])('does not take %j saved earlier as a token', (value) => {
-    expect(new SessionTokens(storageWith({ authToken: value })).get(A)).toBeNull();
+    const tokens = new SessionTokens(storageWith({ authToken: value }));
+    tokens.takeOver(A);
+    expect(tokens.get(A)).toBeNull();
     expect(new SessionTokens(storageWith({ authTokens: { [A]: value } })).get(A)).toBeNull();
   });
 });

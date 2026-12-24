@@ -67,3 +67,23 @@ export function sessionTokenProblem(url: URL): string | null {
   if (host === 'localhost' || (family !== 0 && LOCAL_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4'))) return null;
   return `${url.protocol}//${url.host} is not encrypted and is not a loopback or private address`;
 }
+
+/** The world an agent without WS_URL joined in earlier versions. Never connected to for that any more. */
+const FORMER_DEFAULT_ORIGIN = 'https://chill.hyperfy.xyz';
+
+/**
+ * The origin of the world an earlier version, which kept a single session token, had it from, by
+ * the WS_URL it ran with (lib/session-tokens.ts): the former default world without one, and null
+ * for a WS_URL it did not connect with either. A world the token may not be sent to never had it on
+ * this connection: it is kept for the same host reached encrypted.
+ */
+export function earlierSessionOrigin(raw: string | undefined): string | null {
+  if (raw === undefined || raw === '') return FORMER_DEFAULT_ORIGIN;
+  let url: URL;
+  try {
+    url = new URL(resolveWorldWsUrl(raw));
+  } catch {
+    return null;
+  }
+  return sessionTokenProblem(url) ? new URL(`https://${url.host}`).origin : worldHttpOrigin(url.href);
+}

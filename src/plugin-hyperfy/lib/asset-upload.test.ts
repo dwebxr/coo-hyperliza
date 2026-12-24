@@ -284,8 +284,10 @@ describe('where the session token goes (real requests, against servers on loopba
     expect(worldEndpointProblems(net, { apiUrl: 'https://api.example.com/api', assetsUrl: 'https://cdn.example.com/assets' })).toEqual([
       expect.stringContaining("the world's API URL is on https://api.example.com, not on the world's own origin (http://127.0.0.1:3000, from WS_URL)"),
     ]);
-    // Another loopback spelling of the same port is the same world (net-policy onWorldOrigin)
-    expect(worldEndpointProblems(net, { apiUrl: 'http://localhost:3000/api', assetsUrl: 'http://[::1]:3000/assets/' })).toEqual([]);
+    // Another loopback spelling of the same port is the same world for assets (net-policy
+    // onWorldOrigin); the session token goes to the exact origin only
+    expect(worldEndpointProblems(net, { apiUrl: 'http://127.0.0.1:3000/api', assetsUrl: 'http://[::1]:3000/assets/' })).toEqual([]);
+    expect(worldEndpointProblems(net, { apiUrl: 'http://localhost:3000/api' })).toEqual([expect.stringContaining("the world's API URL is on http://localhost:3000, not on the world's own origin (http://127.0.0.1:3000, from WS_URL)")]);
     // A LAN world under another name for the machine is another origin
     const lan = new NetPolicy({ worldOrigin: 'http://192.168.1.5:3000' });
     const [api, assets] = worldEndpointProblems(lan, { apiUrl: 'http://world.lan:3000/api', assetsUrl: 'http://world.lan:3000/assets/' });

@@ -19,6 +19,8 @@ import { createWorldScripts } from '../lib/script-api'
 
 // The engine's key-value store: localstorage.json next to the engine's own files
 const engine = engineStorage as { storage: EngineStorage }
+/** The agent's saved session in each world */
+export const sessionTokens = new SessionTokens(engine.storage)
 
 /** How long the engine's physics may take to start. PhysX is one WebAssembly module: well under a second. */
 export const PHYSICS_INIT_TIMEOUT_MS = 30_000
@@ -66,7 +68,7 @@ export function createAgentWorld({ wsUrl, sandboxedScripts }: { wsUrl: string; s
   const world: any = createNodeClientWorld()
 
   // The engine's packet table, encoding and socket URL predate the world's protocol version
-  const protocol = adaptToWorldProtocol(world.network, new SessionTokens(engine.storage))
+  const protocol = adaptToWorldProtocol(world.network, sessionTokens)
   // Ranks and account ids as the world's server reports them (lib/authorization.ts reads them)
   trackWorldIdentity(world)
   // Who is muted or has voice switched off (systems/liveKit.ts and managers/voice-manager.ts read it)

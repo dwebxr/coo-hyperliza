@@ -10,11 +10,12 @@ import { PuppeteerManager } from './managers/puppeteer-manager.js'
 import { ReconnectController } from './lib/reconnect'
 import { PROTOCOL_VERSION } from './lib/world-protocol'
 import { takeTipWalletAccount } from './lib/tip-wallet'
-import { resolveWorldWsUrl } from './lib/world-url'
+import { earlierSessionOrigin, resolveWorldWsUrl } from './lib/world-url'
 import { resolveWorldScriptsMode, surviveUnhandledRejections } from './lib/script-sandbox'
 import { activateWorldScripts } from './lib/script-api'
 import { describeUrl } from './lib/log-url'
 import { currentTurn } from './lib/turn-context'
+import { sessionTokens } from './session/create-agent-world'
 import { ConnectionSession, sessionOfTurn } from './session/connection-session'
 import { type HyperfyDisconnectedPayload, hyperfyEventType } from './events'
 
@@ -84,6 +85,9 @@ export class HyperfyService extends Service {
     takeTipWalletAccount()
     const service = new HyperfyService(runtime)
     service.worldScriptsSandboxed = await HyperfyService.prepareWorldScripts()
+    // Once, on the first start of a version that keeps a session token per world
+    const earlierOrigin = earlierSessionOrigin(process.env.WS_URL)
+    if (earlierOrigin) sessionTokens.takeOver(earlierOrigin)
     let wsUrl: string
     try {
       wsUrl = resolveWorldWsUrl(process.env.WS_URL)

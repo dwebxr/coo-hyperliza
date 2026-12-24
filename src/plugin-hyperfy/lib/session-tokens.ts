@@ -25,22 +25,25 @@ const asToken = (value: unknown): string | null => (typeof value === 'string' &&
  * The session tokens the agent keeps, one per world: a token is the agent's identity in the world
  * that issued it, and is given for that world's origin only.
  *
- * Earlier versions kept a single token under the engine's key, without the world it is of. It is
- * taken as that of the first world a token is asked for (WS_URL's), once: as soon as tokens are
- * kept per world that key is never read as a token again, whatever it holds. Its value stays there,
- * where an earlier version still finds it.
+ * Earlier versions kept a single token under the engine's key, without the world it is of.
+ * takeOver() files it under one world, once: as soon as tokens are kept per world that key is never
+ * read as a token again, whatever it holds. Its value stays there, where an earlier version still
+ * finds it.
  */
 export class SessionTokens implements WorldSession {
   constructor(private readonly storage: EngineStorage) {}
 
   get(origin: string): string | null {
     const saved = this.storage.get(TOKENS_KEY);
-    if (saved) return Object.hasOwn(saved, origin) ? asToken((saved as Record<string, unknown>)[origin]) : null;
+    return saved && Object.hasOwn(saved, origin) ? asToken((saved as Record<string, unknown>)[origin]) : null;
+  }
+
+  /** Files the one token an earlier version saved, if there is one, as that of the world at `origin`. */
+  takeOver(origin: string): void {
     const earlier = asToken(this.storage.get(ENGINE_KEY));
-    if (!earlier) return null;
+    if (!earlier || this.storage.get(TOKENS_KEY)) return;
     this.storage.set(TOKENS_KEY, { [origin]: earlier });
     console.info(`[Hyperfy] Session tokens are now kept per world: the saved one is taken as that of ${origin} and is sent to no other world.`);
-    return earlier;
   }
 
   save(origin: string, token: unknown): void {

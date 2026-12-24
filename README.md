@@ -163,7 +163,7 @@ Everything is set in `.env`; `.env.example` has the variables with a comment eac
 | [Setup Notes](docs/setup.md) | The database, dependencies, Chromium, ffmpeg, and what the build does |
 | [Configuration](docs/configuration.md) | Voice, models and aliases |
 | [Cost Controls and Usage Limits](docs/cost-controls.md) | Autonomous behavior, the limits and how they hold, output caps, usage reports |
-| [Security](docs/security.md) | The session token, the elizaOS web UI / API, error reports, stored secrets |
+| [Security](docs/security.md) | The session tokens, the elizaOS web UI / API, error reports, stored secrets |
 | [Who Can Ask for What](docs/authorization.md) | Scene edits, operators, what autonomous steps may do, what counts as conversation |
 | [World App Scripts](docs/world-scripts.md) | `off` and `sandboxed`, what a sandboxed script gets, and what the sandbox does not do |
 | [What the Agent Downloads](docs/downloads.md) | The network policy, uploads, the render page's limits, the model filter, asset memory |

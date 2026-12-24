@@ -2,7 +2,10 @@ import { Packr } from 'msgpackr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Never the agent's saved session (the engine's storage is localstorage.json next to its own files)
-vi.mock('../hyperfy/src/core/storage.js', () => ({ storage: { get: () => null, set: () => {}, remove: () => {} } }));
+const { saved } = vi.hoisted(() => ({ saved: new Map<string, unknown>() }));
+vi.mock('../hyperfy/src/core/storage.js', () => ({
+  storage: { get: (key: string) => saved.get(key) ?? null, set: (key: string, value: unknown) => void (value === null ? saved.delete(key) : saved.set(key, value)), remove: (key: string) => void saved.delete(key) },
+}));
 // What the engine's own PhysX loader gives once PhysX could not start: a promise that never
 // settles (the failure itself surfaces as an unhandled rejection, see boundPhysicsInit)
 vi.mock('../hyperfy/src/core/loadPhysX.js', () => ({ loadPhysX: () => new Promise(() => {}) }));
@@ -12,6 +15,7 @@ import { destroyWorld } from '../lib/world-teardown';
 import { PACKET_NAMES } from '../lib/world-protocol';
 import { worldVoice } from '../lib/world-voice';
 import { cooWorldSnapshot } from '../test-support/world-packets';
+import { closeServers, startServer } from '../test-support/net';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -72,6 +76,45 @@ describe("the world's voice settings", () => {
       expect(atJoin).toHaveLength(1);
     } finally {
       destroyWorld(world);
+    }
+  });
+});
+
+describe('the session token of each world', () => {
+  it('is what the socket and the uploads of that world carry, through a renewal and a change of WS_URL', async () => {
+    vi.useRealTimers();
+    saved.clear();
+    const urls: URL[] = [];
+    vi.stubGlobal('WebSocket', class {
+      constructor(url: string) { urls.push(new URL(url)); }
+      addEventListener() {}
+      removeEventListener() {}
+      close() {}
+    });
+    const answer = (_request: unknown, response: any) => response.setHeader('content-type', 'application/json').end('{"exists":true}');
+    const [a, b] = [await startServer(answer), await startServer(answer)];
+    /** Joins the world on `port`, which issues `token`; what the socket carried, then what an upload did */
+    const visit = async (server: typeof a, token: string) => {
+      const { world } = createAgentWorld({ wsUrl: `ws://127.0.0.1:${server.port}/ws`, sandboxedScripts: false });
+      try {
+        world.network.init({ wsUrl: `ws://127.0.0.1:${server.port}/ws` });
+        world.livekit.deserialize = async () => {};
+        world.network.onSnapshot({ ...cooWorldSnapshot(), entities: [], apiUrl: `http://127.0.0.1:${server.port}/api`, authToken: token });
+        await world.network.upload(new File([new Uint8Array([1])], 'a.glb'));
+        return [urls.at(-1)!.searchParams.get('authToken'), server.hits.at(-1)!.headers.authorization];
+      } finally {
+        destroyWorld(world);
+      }
+    };
+    try {
+      expect(await visit(a, 'a-1')).toEqual([null, 'Bearer a-1']);
+      expect(await visit(b, 'b-1')).toEqual([null, 'Bearer b-1']);
+      expect(await visit(a, 'a-2')).toEqual(['a-1', 'Bearer a-2']);
+      expect(await visit(b, 'b-1')).toEqual(['b-1', 'Bearer b-1']);
+      expect(saved.has('authToken')).toBe(false);
+    } finally {
+      vi.unstubAllGlobals();
+      await closeServers();
     }
   });
 });

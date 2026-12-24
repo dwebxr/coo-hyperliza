@@ -418,17 +418,28 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
       expect(token(join('wss://a.test/ws', 'renewed-a'))).toEqual(['renewed-a', 'renewed-a']);
     });
 
-    it('carries the token saved by an earlier version over to the first world it may be sent to, and the engine leaves the old value', () => {
+    it('sends a token taken over from an earlier version to its world only, and the engine leaves the old value', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.spyOn(console, 'info').mockImplementation(() => {});
       saved.set('authToken', 'old-token');
       // Not to a cleartext public world, where it is not sent either
       expect(join('ws://world.test/ws').protocol.sessionToken()).toBeNull();
       expect(saved).toEqual(new Map([['authToken', 'old-token']]));
+      new SessionTokens((engineStorage as { storage: EngineStorage }).storage).takeOver('https://world.test');
       expect(join('wss://world.test/ws', 'old-token').url.searchParams.get('authToken')).toBe('old-token');
       expect(join('wss://b.test/ws', 'token-b').url.searchParams.has('authToken')).toBe(false);
       expect(saved).toEqual(new Map<string, unknown>([['authToken', 'old-token'], ['authTokens', { 'https://world.test': 'old-token', 'https://b.test': 'token-b' }]]));
     });
+  });
+
+  it('has no token before the connection is opened, and saves none from a snapshot without one', () => {
+    const save = vi.fn();
+    const protocol = adaptToWorldProtocol(network, { ...sessionOf(TOKEN), save });
+    expect(protocol.sessionToken()).toBeNull();
+    const fake: any = { onClose: () => {}, onSnapshot: () => {} };
+    adaptToWorldProtocol(fake, { ...sessionOf(TOKEN), save });
+    fake.onSnapshot({ authToken: 'issued' });
+    expect(save).not.toHaveBeenCalled();
   });
 
   it('saves the token a world issues for that world, and hands the engine the snapshot with what its own store holds', () => {
