@@ -39,7 +39,9 @@ export function cooWorldSnapshot({
   hasAdminCode = true,
   players = [],
   chat = [],
-}: { selfId?: string; selfRank?: number; worldRank?: number; hasAdminCode?: boolean; players?: PlayerFixture[]; chat?: unknown[] } = {}) {
+  voice = 'spatial',
+  livekit = null,
+}: { selfId?: string; selfRank?: number; worldRank?: number; hasAdminCode?: boolean; players?: PlayerFixture[]; chat?: unknown[]; voice?: string; livekit?: unknown } = {}) {
   return {
     id: selfId,
     serverTime: 1234.5,
@@ -53,7 +55,7 @@ export function cooWorldSnapshot({
       image: null,
       avatar: null,
       customAvatars: false,
-      voice: 'spatial',
+      voice,
       rank: worldRank,
       playerLimit: 0,
       ao: true,
@@ -62,7 +64,7 @@ export function cooWorldSnapshot({
     ai: null,
     blueprints: [],
     entities: [cooWorldPlayer({ id: selfId, name: 'Coo', rank: selfRank }), ...players.map(cooWorldPlayer)],
-    livekit: null,
+    livekit,
     authToken: 'session-token',
     hasAdminCode,
   };

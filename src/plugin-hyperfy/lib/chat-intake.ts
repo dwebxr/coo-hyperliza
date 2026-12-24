@@ -158,7 +158,7 @@ export interface ChatIntakeOptions {
   admitted?: (msg: ReceivedChatMessage) => void;
   /**
    * Told, synchronously, of each queued message that is dropped before its turn (for a newer one
-   * of its sender or a full queue, as stale, or as the intake stops): what `admitted` began for it
+   * of its sender or a full queue, as stale, withdrawn, or as the intake stops): what `admitted` began for it
    * must not act any more. Its failure is logged and changes nothing here.
    */
   discarded?: (msg: ReceivedChatMessage) => void;
@@ -325,6 +325,11 @@ export class ChatIntake {
   #dropOldestOf(key: string): Waiting | undefined {
     const index = this.#queue.findIndex((entry) => entry.key === key);
     return index === -1 ? undefined : this.#unqueue(index);
+  }
+
+  /** Takes the waiting messages `match` picks out of the queue: they get no turn. The one whose turn is in progress is not among them. */
+  withdraw(match: (msg: ReceivedChatMessage) => boolean): void {
+    for (let i = this.#queue.length - 1; i >= 0; i--) if (match(this.#queue[i].msg)) this.#discard(this.#unqueue(i).msg);
   }
 
   /** Tells `discarded` that `msg`, which was queued, gets no turn. */

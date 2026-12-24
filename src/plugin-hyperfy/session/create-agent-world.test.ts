@@ -1,3 +1,4 @@
+import { Packr } from 'msgpackr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // Never the agent's saved session (the engine's storage is localstorage.json next to its own files)
@@ -8,6 +9,9 @@ vi.mock('../hyperfy/src/core/loadPhysX.js', () => ({ loadPhysX: () => new Promis
 
 import { PHYSICS_INIT_TIMEOUT_MS, boundPhysicsInit, createAgentWorld } from './create-agent-world';
 import { destroyWorld } from '../lib/world-teardown';
+import { PACKET_NAMES } from '../lib/world-protocol';
+import { worldVoice } from '../lib/world-voice';
+import { cooWorldSnapshot } from '../test-support/world-packets';
 
 beforeEach(() => {
   vi.useFakeTimers();
@@ -38,6 +42,36 @@ describe('starting the engine when PhysX cannot start', () => {
       expect(agentWorld.world.network.ws).toBeFalsy();
     } finally {
       destroyWorld(agentWorld.world);
+    }
+  });
+});
+
+describe("the world's voice settings", () => {
+  it('are followed from each packet as it is received, before the engine hands it out; the engine still gets it', () => {
+    const { world } = createAgentWorld({ wsUrl: 'ws://127.0.0.1:9/ws', sandboxedScripts: false });
+    try {
+      const packr = new Packr({ structuredClone: true });
+      const receive = (name: string, data: unknown) => world.network.onPacket({ data: packr.pack([PACKET_NAMES.indexOf(name as never), data]) });
+      const heard = () => ['p1', 'p2', 'p3'].filter((id) => worldVoice(world)!.hears(id));
+      const atJoin: string[][] = [];
+      world.livekit.deserialize = async () => void atJoin.push(heard());
+      const livekit = { wsUrl: 'wss://lk.test', token: 't', levels: { p2: 'disabled' }, muted: new Set(['p1']) };
+      receive('snapshot', { ...cooWorldSnapshot({ livekit }), entities: [] });
+      expect(heard()).toEqual(['p3']);
+      receive('mute', { playerId: 'p1', muted: false });
+      receive('mute', { playerId: 'p3', muted: true });
+      receive('liveKitLevel', { playerId: 'p2', level: null });
+      expect(heard()).toEqual(['p1', 'p2']);
+      receive('liveKitLevel', { playerId: 'p1', level: 'global' });
+      receive('settingsModified', { key: 'voice', value: 'disabled' });
+      expect(heard()).toEqual(['p1']);
+      receive('entityRemoved', 'p1');
+      expect(heard()).toEqual([]);
+      expect(world.network.queue.map(([handler]: [string]) => handler)).toEqual(['onSnapshot', 'onMute', 'onMute', 'onLiveKitLevel', 'onLiveKitLevel', 'onSettingsModified', 'onEntityRemoved']);
+      world.network.flush();
+      expect(atJoin).toHaveLength(1);
+    } finally {
+      destroyWorld(world);
     }
   });
 });
