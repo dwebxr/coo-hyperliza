@@ -13,6 +13,7 @@ vi.mock('@livekit/rtc-node', () => ({
   AudioStream: class {},
 }));
 
+import { AgentRuntime, ModelType } from '@elizaos/core';
 import { MAX_CONCURRENT_TRANSCRIPTIONS, MAX_HELD_VOICE_BYTES, MAX_SPEAKERS, MAX_SPOKEN_CODE_POINTS, MAX_UTTERANCE_BYTES, MIN_UTTERANCE_BYTES, UTTERANCE_PAUSE_MS, spokenPart } from './voice-manager';
 import { installWorldChat } from '../lib/world-chat';
 import { sessionFor, sessionRuntime, withParts } from '../test-support/session';
@@ -380,10 +381,10 @@ function listening({
   /** The same account joining again: an entity with the same id */
   const rejoin = (playerId: string) => void gone.delete(playerId);
   const sendMessage = vi.fn();
-  const useModel = vi.fn((_type: string, wav: Buffer) => transcribe(wav));
+  // The registered TRANSCRIPTION model
+  const speechToText = vi.fn((_runtime: unknown, wav: Buffer) => transcribe(wav));
   const runtime: any = sessionRuntime({
-    getModel: vi.fn(() => (hasModel ? () => '' : undefined)),
-    useModel,
+    getModel: vi.fn(() => (hasModel ? speechToText : undefined)),
   });
   const session = withParts(sessionFor(world, { runtime }), { messages: { sendMessage } });
   const manager = session.voice;
@@ -394,8 +395,8 @@ function listening({
   const say = (participant: string, buffer: Buffer) => emit({ participant, buffer });
   const state = () => ({ speakers: (manager as any).speakers.size, transcribing: (manager as any).transcribing.size, held: (manager as any).heldVoiceBytes });
   /** PCM seconds in each transcription request so far */
-  const requests = () => useModel.mock.calls.map(([, wav]) => (wav.length - 44) / 96_000);
-  return { manager, session, budget, runtime, useModel, emit, say, state, requests, heard, sendMessage, world, network, leave, rejoin, events };
+  const requests = () => speechToText.mock.calls.map(([, wav]) => (wav.length - 44) / 96_000);
+  return { manager, session, budget, runtime, speechToText, emit, say, state, requests, heard, sendMessage, world, network, leave, rejoin, events };
 }
 
 describe('VoiceManager voice input', () => {
@@ -410,18 +411,19 @@ describe('VoiceManager voice input', () => {
   });
 
   it("transcribes a speaker's utterance once, after 1.5 s of silence, as a voice turn for that player", async () => {
-    const { say, session, useModel, heard, requests } = listening();
+    const { say, session, runtime, speechToText, heard, requests } = listening();
     say('p1', loud(100));
     say('p1', quiet(100));
     say('p1', loud(200));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS - 1);
-    expect(useModel).not.toHaveBeenCalled();
+    expect(speechToText).not.toHaveBeenCalled();
     await vi.advanceTimersByTimeAsync(1);
-    expect(useModel).toHaveBeenCalledTimes(1);
-    expect(useModel.mock.calls[0][0]).toBe('TRANSCRIPTION');
+    expect(speechToText).toHaveBeenCalledTimes(1);
+    expect(runtime.getModel).toHaveBeenLastCalledWith('TRANSCRIPTION');
+    expect(speechToText.mock.calls[0][0]).toBe(runtime);
     // The quiet frame is not part of it
     expect(requests()).toEqual([0.3]);
-    expect(useModel.mock.calls[0][1].subarray(0, 4).toString()).toBe('RIFF');
+    expect(speechToText.mock.calls[0][1].subarray(0, 4).toString()).toBe('RIFF');
     expect(heard).toHaveLength(1);
     expect(heard[0]).toMatchObject({ text: 'hello there', speaker: 'p1', turn: { origin: 'voice', requesterId: 'p1', generation: session.generation, live: true } });
   });
@@ -434,8 +436,30 @@ describe('VoiceManager voice input', () => {
     expect(accept.mock.calls.map(([msg]) => msg)).toEqual([expect.objectContaining({ fromId: 'p1', kind: 'player', body: 'hello there' })]);
   });
 
+  it("leaves neither the audio nor what was said in the runtime's record of model calls or in the log", async () => {
+    const lines: unknown[] = [];
+    for (const method of ['log', 'info', 'warn', 'error', 'debug'] as const) vi.spyOn(console, method).mockImplementation((...args: unknown[]) => void lines.push(...args));
+    // elizaOS's own runtime, its database replaced by a list
+    const core = new AgentRuntime({ character: { name: 'Coo', bio: [] } as any, plugins: [] });
+    const recorded: unknown[] = [];
+    core.adapter = { log: async (entry: unknown) => void recorded.push(entry) } as any;
+    core.registerModel(ModelType.TRANSCRIPTION, async () => 'the blue house', 'test');
+    core.registerModel(ModelType.TEXT_SMALL, async () => 'answer', 'test');
+    const { say, runtime, heard } = listening();
+    runtime.getModel = core.getModel.bind(core);
+    runtime.useModel = core.useModel.bind(core);
+    say('p1', loud(300));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    expect(heard.map(({ text }) => text)).toEqual(['the blue house']);
+    expect(recorded).toEqual([]);
+    expect(lines.map(String).join('\n')).not.toContain('blue house');
+    // The list is the one the runtime keeps
+    await runtime.useModel(ModelType.TEXT_SMALL, { prompt: 'x' });
+    expect(recorded).toHaveLength(1);
+  });
+
   it('asks speech-to-text nothing for a sound too short to be a word, and counts nothing for it; 100 ms of speech is transcribed', async () => {
-    const { say, budget, useModel, heard, requests, state } = listening({ limits: { sttSecondsPerDay: 100 } });
+    const { say, budget, speechToText, heard, requests, state } = listening({ limits: { sttSecondsPerDay: 100 } });
     // 100 ms of 48 kHz 16-bit mono
     expect(MIN_UTTERANCE_BYTES).toBe(9600);
     // One 10 ms frame (a click); then nine of them, with quiet frames in between that do not count
@@ -446,7 +470,7 @@ describe('VoiceManager voice input', () => {
       say('p2', quiet(10));
     }
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-    expect(useModel).not.toHaveBeenCalled();
+    expect(speechToText).not.toHaveBeenCalled();
     expect(heard).toEqual([]);
     expect(budget.snapshot(24 * 3600_000).sttSeconds).toBe(0);
     // Nothing of them is held either
@@ -476,12 +500,12 @@ describe('VoiceManager voice input', () => {
 
   it('keeps what a second person says while the first is still being transcribed', async () => {
     let finishAlice!: (text: string) => void;
-    const { say, heard, useModel } = listening({
+    const { say, heard, speechToText } = listening({
       transcribe: (wav) => (wav.length - 44 === 300 * 96 ? new Promise((resolve) => (finishAlice = resolve)) : Promise.resolve('bob speaking')),
     });
     say('alice', loud(300));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-    expect(useModel).toHaveBeenCalledTimes(1);
+    expect(speechToText).toHaveBeenCalledTimes(1);
     // Alice's request is in flight; Bob starts and finishes his sentence meanwhile
     say('bob', loud(400));
     await vi.advanceTimersByTimeAsync(1000);
@@ -495,12 +519,12 @@ describe('VoiceManager voice input', () => {
 
   it("sends one request per speaker at a time: the next utterance waits for the previous one's transcription", async () => {
     const finish: ((text: string) => void)[] = [];
-    const { say, useModel, heard, requests } = listening({ transcribe: () => new Promise((resolve) => finish.push(resolve)) });
+    const { say, speechToText, heard, requests } = listening({ transcribe: () => new Promise((resolve) => finish.push(resolve)) });
     say('p1', loud(100));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     say('p1', loud(200));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 3);
-    expect(useModel).toHaveBeenCalledTimes(1);
+    expect(speechToText).toHaveBeenCalledTimes(1);
     finish[0]('first');
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     expect(requests()).toEqual([0.1, 0.2]);
@@ -519,14 +543,14 @@ describe('VoiceManager voice input', () => {
   });
 
   it('drops what a speaker said when they leave the world before their pause: nothing of it is transcribed', async () => {
-    const { say, state, useModel, heard, leave } = listening();
+    const { say, state, speechToText, heard, leave } = listening();
     say('p1', loud(500));
     say('p2', loud(500));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS - 500);
     leave('p1');
     expect(state()).toEqual({ speakers: 1, transcribing: 0, held: 500 * 96 });
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-    expect(useModel).toHaveBeenCalledTimes(1);
+    expect(speechToText).toHaveBeenCalledTimes(1);
     expect(heard.map(({ speaker }) => speaker)).toEqual(['p2']);
   });
 
@@ -616,14 +640,14 @@ describe('VoiceManager voice input', () => {
     beforeEach(() => void vi.spyOn(console, 'info').mockImplementation(() => {}));
 
     it('has what was buffered dropped at once, also when it is undone before their pause; what they say after counts', async () => {
-      const { say, network, useModel, heard, state, requests } = listening();
+      const { say, network, speechToText, heard, state, requests } = listening();
       say('p1', loud(500));
       expect(state().held).toBeGreaterThan(0);
       silence(network, true);
       expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
       silence(network, false);
       await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-      expect(useModel).not.toHaveBeenCalled();
+      expect(speechToText).not.toHaveBeenCalled();
       say('p1', loud(300));
       await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
       expect(requests()).toEqual([0.3]);
@@ -631,11 +655,11 @@ describe('VoiceManager voice input', () => {
     });
 
     it('is not transcribed for audio that still arrives', async () => {
-      const { say, network, useModel } = listening();
+      const { say, network, speechToText } = listening();
       silence(network, true);
       say('p1', loud(500));
       await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-      expect(useModel).not.toHaveBeenCalled();
+      expect(speechToText).not.toHaveBeenCalled();
     });
 
     it.each([false, true])('starts no turn for a transcript that was on its way (undone before it came back: %s)', async (undone) => {
@@ -787,12 +811,12 @@ describe('VoiceManager voice input', () => {
   });
 
   it('does not transcribe a voice that is not a player in the world', async () => {
-    const { say, heard, useModel, requests, state } = listening({ absent: ['stranger'] });
+    const { say, heard, speechToText, requests, state } = listening({ absent: ['stranger'] });
     say('stranger', loud(300));
     say('p1', loud(200));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     expect(requests()).toEqual([0.2]);
-    expect(useModel).toHaveBeenCalledTimes(1);
+    expect(speechToText).toHaveBeenCalledTimes(1);
     expect(heard.map(({ speaker }) => speaker)).toEqual(['p1']);
     expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
   });
@@ -862,7 +886,7 @@ describe('VoiceManager voice input', () => {
   it('counts people being transcribed toward the 8: while eight are held, waiting or in slow requests, a ninth is not heard', async () => {
     vi.spyOn(console, 'warn').mockImplementation(() => {});
     // Speech-to-text never answers
-    const { say, state, useModel } = listening({ transcribe: () => new Promise(() => {}) });
+    const { say, state, speechToText } = listening({ transcribe: () => new Promise(() => {}) });
     for (let i = 0; i < MAX_SPEAKERS; i++) say(`p${i}`, loud(100));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 4);
     expect(state()).toMatchObject({ speakers: MAX_SPEAKERS - MAX_CONCURRENT_TRANSCRIPTIONS, transcribing: MAX_CONCURRENT_TRANSCRIPTIONS });
@@ -872,14 +896,14 @@ describe('VoiceManager voice input', () => {
     // Someone already held can go on speaking: their next utterance waits for their request
     say('p0', loud(100));
     expect(state().speakers).toBe(MAX_SPEAKERS - MAX_CONCURRENT_TRANSCRIPTIONS + 1);
-    expect(useModel).toHaveBeenCalledTimes(MAX_CONCURRENT_TRANSCRIPTIONS);
+    expect(speechToText).toHaveBeenCalledTimes(MAX_CONCURRENT_TRANSCRIPTIONS);
   });
 
   it('sends at most 3 speech-to-text requests at once, over all speakers; the others wait and are transcribed as requests end', async () => {
     const finish: ((text: string) => void)[] = [];
     let inFlight = 0;
     let most = 0;
-    const { say, heard, useModel } = listening({
+    const { say, heard, speechToText } = listening({
       transcribe: () =>
         new Promise((resolve) => {
           most = Math.max(most, ++inFlight);
@@ -891,7 +915,7 @@ describe('VoiceManager voice input', () => {
     });
     for (let i = 0; i < 6; i++) say(`p${i}`, loud(100));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 3);
-    expect(useModel).toHaveBeenCalledTimes(MAX_CONCURRENT_TRANSCRIPTIONS);
+    expect(speechToText).toHaveBeenCalledTimes(MAX_CONCURRENT_TRANSCRIPTIONS);
     while (finish.length) {
       finish.shift()!('said something');
       await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
@@ -901,22 +925,22 @@ describe('VoiceManager voice input', () => {
   });
 
   it('keeps nothing when no speech-to-text model is registered', async () => {
-    const { say, state, useModel } = listening({ hasModel: false });
+    const { say, state, speechToText } = listening({ hasModel: false });
     for (let i = 0; i < 50; i++) say('p1', loud(100));
     expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
-    expect(useModel).not.toHaveBeenCalled();
+    expect(speechToText).not.toHaveBeenCalled();
   });
 
   it('keeps nothing once the speech-to-text budget is used up, and says so in chat once', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
-    const { say, state, useModel, budget, sendMessage } = listening({ limits: { sttSecondsPerDay: 0 } });
+    const { say, state, speechToText, budget, sendMessage } = listening({ limits: { sttSecondsPerDay: 0 } });
     for (let second = 0; second < 10; second++) {
       for (let i = 0; i < 10; i++) say('p1', loud(100));
       await vi.advanceTimersByTimeAsync(1000);
     }
     expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
-    expect(useModel).not.toHaveBeenCalled();
+    expect(speechToText).not.toHaveBeenCalled();
     expect(sendMessage).toHaveBeenCalledTimes(1);
     // Counted when the budget is looked up (every 2 s while someone speaks), not per frame
     expect(budget.snapshot(60_000).skipped.stt).toBe(5);
@@ -924,7 +948,7 @@ describe('VoiceManager voice input', () => {
 
   it('does not transcribe an utterance that is longer than what is left of the budget, and counts every transcribed second before the request', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
-    const { say, useModel, budget, requests } = listening({ limits: { sttSecondsPerDay: 3 }, transcribe: () => new Promise(() => {}) });
+    const { say, speechToText, budget, requests } = listening({ limits: { sttSecondsPerDay: 3 }, transcribe: () => new Promise(() => {}) });
     say('p1', loud(1000));
     say('p1', loud(1000));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
@@ -933,7 +957,7 @@ describe('VoiceManager voice input', () => {
     say('p2', loud(1000));
     say('p2', loud(1000));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-    expect(useModel).toHaveBeenCalledTimes(1);
+    expect(speechToText).toHaveBeenCalledTimes(1);
     expect(budget.snapshot(60_000).sttSeconds).toBe(2);
     say('p3', loud(1000));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
@@ -942,14 +966,14 @@ describe('VoiceManager voice input', () => {
   });
 
   it('drops what people say while the agent itself is talking', async () => {
-    const { manager, say, state, useModel } = listening();
+    const { manager, say, state, speechToText } = listening();
     say('p1', loud(300));
     (manager as any).isSpeaking = true;
     say('p1', loud(300));
     say('p2', loud(300));
     expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-    expect(useModel).not.toHaveBeenCalled();
+    expect(speechToText).not.toHaveBeenCalled();
   });
 
   it.each([
@@ -1009,7 +1033,7 @@ describe('VoiceManager voice input', () => {
   });
 
   it('stop() forgets every buffered utterance and ignores frames that still arrive', async () => {
-    const { manager, say, state, useModel } = listening();
+    const { manager, say, state, speechToText } = listening();
     say('p1', loud(500));
     say('p2', loud(500));
     manager.stop();
@@ -1017,7 +1041,7 @@ describe('VoiceManager voice input', () => {
     say('p1', loud(500));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
     expect(state().speakers).toBe(0);
-    expect(useModel).not.toHaveBeenCalled();
+    expect(speechToText).not.toHaveBeenCalled();
   });
 
   it('cuts a transcript to one line of 500 code points before it becomes a turn', async () => {
@@ -1034,10 +1058,10 @@ describe('VoiceManager voice input', () => {
     ['blank audio', '[BLANK_AUDIO]'],
     ['something that is not text', { text: 'hello' }],
   ])('starts no turn when speech-to-text returns %s', async (_what, transcript) => {
-    const { say, heard, useModel } = listening({ transcribe: async () => transcript });
+    const { say, heard, speechToText } = listening({ transcribe: async () => transcript });
     say('p1', loud(300));
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
-    expect(useModel).toHaveBeenCalledTimes(1);
+    expect(speechToText).toHaveBeenCalledTimes(1);
     expect(heard).toEqual([]);
   });
 });

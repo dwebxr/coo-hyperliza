@@ -66,8 +66,8 @@ function voiceWorld(players: { id: string; name: string; rank: number }[], model
   installWorldChat(world);
   let session: ConnectionSession | null = null;
   const { runtime, useModel } = createRuntime({ service: serviceFor(() => session), models });
-  // Voice input needs a transcription model to be registered; useModel itself is stubbed above
-  runtime.registerModel(ModelType.TRANSCRIPTION, async () => '', 'test');
+  // The voice manager calls the registered transcription model itself; it answers and is counted with the stubbed useModel
+  runtime.registerModel(ModelType.TRANSCRIPTION, async (_runtime: unknown, wav: any) => useModel(ModelType.TRANSCRIPTION, wav), 'test');
   vi.spyOn(runtime, 'ensureConnection').mockResolvedValue(undefined);
   for (const handler of hyperfyEvents[hyperfyEventType.VOICE_MESSAGE_RECEIVED]) runtime.registerEvent(hyperfyEventType.VOICE_MESSAGE_RECEIVED, handler as never);
   session = sessionFor(world, { runtime });

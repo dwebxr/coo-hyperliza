@@ -442,7 +442,8 @@ export async function transcribeWithElevenLabs(audio: Buffer, fileName = 'speech
       return typeof data?.text === 'string' ? data.text : null;
     });
   } catch (error) {
-    console.error('[ElevenLabs STT] Error:', error);
+    // A JSON parse error quotes the answer, which holds what was said
+    console.error('[ElevenLabs STT] Error:', error instanceof SyntaxError ? 'the answer could not be read as JSON' : error);
     return null;
   }
 }
