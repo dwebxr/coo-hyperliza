@@ -13,7 +13,7 @@ vi.mock('@livekit/rtc-node', () => ({
   AudioStream: class {},
 }));
 
-import { AgentRuntime, ModelType } from '@elizaos/core';
+import { AgentRuntime, ModelType, logger } from '@elizaos/core';
 import { MAX_CONCURRENT_TRANSCRIPTIONS, MAX_HELD_VOICE_BYTES, MAX_SPEAKERS, MAX_SPOKEN_CODE_POINTS, MAX_UTTERANCE_BYTES, MIN_UTTERANCE_BYTES, UTTERANCE_PAUSE_MS, spokenPart } from './voice-manager';
 import { installWorldChat } from '../lib/world-chat';
 import { sessionFor, sessionRuntime, withParts } from '../test-support/session';
@@ -1042,6 +1042,74 @@ describe('VoiceManager voice input', () => {
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
     expect(state().speakers).toBe(0);
     expect(speechToText).not.toHaveBeenCalled();
+  });
+
+  it('hears nobody from the first moment of an utterance it plays to the last, and everybody again after it', async () => {
+    const utils = await import('../utils');
+    vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => Buffer.from(text));
+    const { manager, say, world, requests, heard } = listening();
+    let finish!: () => void;
+    world.livekit.publishAudioStream.mockImplementation(() => new Promise((resolve) => (finish = () => resolve(PLAYED))));
+    say('p1', loud(200));
+    const speaking = manager.speak('Hello everybody');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(world.livekit.publishAudioStream).toHaveBeenCalledTimes(1);
+    expect(world.entities.player.setSpeaking.mock.calls).toEqual([[true]]);
+    // What p1 had begun to say is dropped with it
+    say('p1', loud(300));
+    say('p2', loud(300));
+    finish();
+    await expect(speaking).resolves.toBe('all');
+    expect(world.entities.player.setSpeaking.mock.calls).toEqual([[true], [false]]);
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
+    expect(requests()).toEqual([]);
+    say('p2', loud(400));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    expect(requests()).toEqual([0.4]);
+    expect(heard.map(({ speaker }) => speaker)).toEqual(['p2']);
+  });
+
+  it('stop() while an utterance plays cuts it, ends the speaking state, and hears nothing said before or after', async () => {
+    const utils = await import('../utils');
+    vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => Buffer.from(text));
+    const { manager, say, world, speechToText } = listening();
+    let signal: AbortSignal | undefined;
+    (world.livekit.publishAudioStream as any).mockImplementation((_buf: Buffer, opts: any) => {
+      signal = opts.signal;
+      opts.progress.frames = 10;
+      return new Promise((resolve) => opts.signal.addEventListener('abort', () => resolve({ played: 'partial', reason: 'stopped' })));
+    });
+    const speaking = manager.speak('A long answer');
+    const waiting = manager.speak('And another one');
+    await vi.advanceTimersByTimeAsync(0);
+    say('p1', loud(300));
+    manager.stop();
+    expect(signal!.aborted).toBe(true);
+    say('p1', loud(300));
+    await expect(Promise.all([speaking, waiting])).resolves.toEqual(['partial', 'none']);
+    expect(world.entities.player.setSpeaking).toHaveBeenLastCalledWith(false);
+    await expect(manager.speak('After the end')).resolves.toBe('none');
+    say('p1', loud(300));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
+    expect(world.livekit.publishAudioStream).toHaveBeenCalledTimes(1);
+    expect(speechToText).not.toHaveBeenCalled();
+  });
+
+  it('stop() while speech-to-text is at work: its answer starts no turn, leaves nothing held, and is not mentioned', async () => {
+    let answer!: (text: string) => void;
+    const { manager, say, state, heard, session, speechToText } = listening({ transcribe: () => new Promise((resolve) => (answer = resolve)) });
+    const accept = vi.spyOn(session.conversation, 'accept');
+    say('p1', loud(300));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    expect(speechToText).toHaveBeenCalledTimes(1);
+    manager.stop();
+    const logged = (['info', 'warn', 'error'] as const).map((method) => vi.spyOn(logger, method));
+    answer('hello there');
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
+    expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
+    expect(accept).not.toHaveBeenCalled();
+    expect(heard).toEqual([]);
+    for (const log of logged) expect(log).not.toHaveBeenCalled();
   });
 
   it('cuts a transcript to one line of 500 code points before it becomes a turn', async () => {
