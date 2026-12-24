@@ -586,7 +586,9 @@ describe('ChatIntake', () => {
     const order: string[] = [];
     const discarded: string[] = [];
     let finishFirst!: () => void;
+    let now = 0;
     const chat = new ChatIntake({
+      now: () => now,
       log: () => {},
       discarded: (msg) => void discarded.push(msg.id),
       handle: (msg) => {
@@ -599,8 +601,14 @@ describe('ChatIntake', () => {
     chat.withdraw((msg) => msg.fromId === 'alice');
     expect(discarded.sort()).toEqual(['a2', 'a3']);
     expect(chat.waiting).toBe(1);
+    // As many as one sender may have waiting, none of them pushed out by the withdrawn ones
+    now = CHAT_SENDER_BURST * CHAT_SENDER_REFILL_MS;
+    const later = Array.from({ length: CHAT_SENDER_WAITING_MAX }, (_, i) => `later-${i}`);
+    for (const id of later) expect(chat.accept(message(id, 'alice'))).toBe('queued');
+    expect(chat.waiting).toBe(1 + CHAT_SENDER_WAITING_MAX);
+    expect(chat.stats().senderWaiting).toBe(0);
     finishFirst();
     await chat.idle();
-    expect(order).toEqual(['a1', 'b1']);
+    expect(order).toEqual(['a1', 'b1', ...later]);
   });
 });

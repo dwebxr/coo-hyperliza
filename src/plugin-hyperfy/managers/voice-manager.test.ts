@@ -704,6 +704,33 @@ describe('VoiceManager voice input', () => {
     }
   });
 
+  it('checks the speaker itself as a queued turn begins and as a transcript comes back, not only when told of a change', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    const queued = listening();
+    let finishChat!: () => void;
+    (queued.session.messages as any).handleMessage = () => new Promise<void>((resolve) => (finishChat = resolve));
+    queued.session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', kind: 'player', createdAt: '' });
+    queued.say('p1', loud(300));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    vi.spyOn(queued.session.conversation, 'withdraw').mockImplementation(() => {});
+    for (const muted of [true, false]) queued.network.enqueue('onMute', { playerId: 'p1', muted });
+    expect(queued.session.conversation.waiting).toBe(1);
+    finishChat();
+    await vi.advanceTimersByTimeAsync(0);
+    await queued.session.conversation.idle();
+    expect(queued.heard).toEqual([]);
+
+    let finish!: (text: string) => void;
+    const inFlight = listening({ transcribe: () => new Promise((resolve) => (finish = resolve)) });
+    inFlight.say('p1', loud(300));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    (worldVoice(inFlight.world) as any).listeners.clear();
+    inFlight.network.enqueue('onMute', { playerId: 'p1', muted: true });
+    finish('hello there');
+    await vi.advanceTimersByTimeAsync(0);
+    expect(inFlight.session.conversation.stats().queued).toBe(0);
+  });
+
   it('keeps nothing of someone who is not in the world: what arrives before they come back is not part of what they say then', async () => {
     const { say, leave, rejoin, requests, state } = listening();
     say('p1', loud(100));

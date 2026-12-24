@@ -197,7 +197,8 @@ export class VoiceManager {
 
   /**
    * One audio frame from LiveKit. Never throws and starts nothing that can reject unhandled.
-   * Dropped here, before anything is kept: frames while the agent itself is talking, quiet frames,
+   * Dropped here, before anything is kept: frames of someone who is not a player in the world,
+   * frames while the agent itself is talking, quiet frames,
    * and every frame while speech-to-text is not available or its budget is used up.
    */
   private onAudio(data: unknown): void {
