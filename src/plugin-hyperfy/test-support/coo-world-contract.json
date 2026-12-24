@@ -95,7 +95,126 @@
       "ai": 1024
     },
     "defaultNodes": 4096,
-    "nestedLists": 30
+    "admits": {
+      "setEvmTipReceive of 32 bytes": true,
+      "setEvmTipReceive of 33 bytes": false,
+      "setEvmTipReceive of lists 30 deep": false,
+      "setEvmTipReceive of lists 31 deep": false,
+      "setEvmTipReceive of lists 32 deep": false,
+      "setEvmTipReceive of maps 31 deep": false,
+      "setEvmTipReceive of maps 32 deep": false,
+      "requestEvmNonce of 128 bytes": true,
+      "requestEvmNonce of 129 bytes": false,
+      "requestEvmNonce of lists 30 deep": true,
+      "requestEvmNonce of lists 31 deep": false,
+      "requestEvmNonce of lists 32 deep": false,
+      "requestEvmNonce of maps 31 deep": false,
+      "requestEvmNonce of maps 32 deep": false,
+      "requestEvmVerify of 8704 bytes": true,
+      "requestEvmVerify of 8705 bytes": false,
+      "requestEvmVerify of 4096 values": true,
+      "requestEvmVerify of 4097 values": false,
+      "requestEvmVerify of 4096 values in a map": false,
+      "requestEvmVerify of 4097 values in a map": false,
+      "requestEvmVerify of 4096 values with binary ones": true,
+      "requestEvmVerify of 4097 values with binary ones": false,
+      "requestEvmVerify of lists 30 deep": true,
+      "requestEvmVerify of lists 31 deep": false,
+      "requestEvmVerify of lists 32 deep": false,
+      "requestEvmVerify of maps 31 deep": false,
+      "requestEvmVerify of maps 32 deep": false,
+      "chatAdded of 32768 bytes": true,
+      "chatAdded of 32769 bytes": false,
+      "chatAdded of 4096 values": true,
+      "chatAdded of 4097 values": false,
+      "chatAdded of 4096 values in a map": true,
+      "chatAdded of 4097 values in a map": false,
+      "chatAdded of 4096 values with binary ones": true,
+      "chatAdded of 4097 values with binary ones": false,
+      "chatAdded of lists 30 deep": true,
+      "chatAdded of lists 31 deep": false,
+      "chatAdded of lists 32 deep": false,
+      "chatAdded of maps 31 deep": false,
+      "chatAdded of maps 32 deep": false,
+      "entityAdded of 32768 bytes": true,
+      "entityAdded of 32769 bytes": false,
+      "entityAdded of 4096 values": true,
+      "entityAdded of 4097 values": false,
+      "entityAdded of 4096 values in a map": true,
+      "entityAdded of 4097 values in a map": false,
+      "entityAdded of 4096 values with binary ones": true,
+      "entityAdded of 4097 values with binary ones": false,
+      "entityAdded of lists 30 deep": true,
+      "entityAdded of lists 31 deep": false,
+      "entityAdded of lists 32 deep": false,
+      "entityAdded of maps 31 deep": false,
+      "entityAdded of maps 32 deep": false,
+      "entityModified of 32768 bytes": true,
+      "entityModified of 32769 bytes": false,
+      "entityModified of 4096 values": true,
+      "entityModified of 4097 values": false,
+      "entityModified of 4096 values in a map": true,
+      "entityModified of 4097 values in a map": false,
+      "entityModified of 4096 values with binary ones": true,
+      "entityModified of 4097 values with binary ones": false,
+      "entityModified of lists 30 deep": true,
+      "entityModified of lists 31 deep": false,
+      "entityModified of lists 32 deep": false,
+      "entityModified of maps 31 deep": false,
+      "entityModified of maps 32 deep": false,
+      "entityEvent of 65536 bytes": true,
+      "entityEvent of 65537 bytes": false,
+      "entityEvent of 8192 values": true,
+      "entityEvent of 8193 values": false,
+      "entityEvent of 8192 values in a map": true,
+      "entityEvent of 8193 values in a map": false,
+      "entityEvent of 8192 values with binary ones": true,
+      "entityEvent of 8193 values with binary ones": false,
+      "entityEvent of lists 30 deep": true,
+      "entityEvent of lists 31 deep": false,
+      "entityEvent of lists 32 deep": false,
+      "entityEvent of maps 31 deep": false,
+      "entityEvent of maps 32 deep": false,
+      "blueprintAdded of 65536 bytes": true,
+      "blueprintAdded of 65537 bytes": false,
+      "blueprintAdded of 8192 values": true,
+      "blueprintAdded of 8193 values": false,
+      "blueprintAdded of 8192 values in a map": true,
+      "blueprintAdded of 8193 values in a map": false,
+      "blueprintAdded of 8192 values with binary ones": true,
+      "blueprintAdded of 8193 values with binary ones": false,
+      "blueprintAdded of lists 30 deep": true,
+      "blueprintAdded of lists 31 deep": false,
+      "blueprintAdded of lists 32 deep": false,
+      "blueprintAdded of maps 31 deep": false,
+      "blueprintAdded of maps 32 deep": false,
+      "blueprintModified of 65536 bytes": true,
+      "blueprintModified of 65537 bytes": false,
+      "blueprintModified of 8192 values": true,
+      "blueprintModified of 8193 values": false,
+      "blueprintModified of 8192 values in a map": true,
+      "blueprintModified of 8193 values in a map": false,
+      "blueprintModified of 8192 values with binary ones": true,
+      "blueprintModified of 8193 values with binary ones": false,
+      "blueprintModified of lists 30 deep": true,
+      "blueprintModified of lists 31 deep": false,
+      "blueprintModified of lists 32 deep": false,
+      "blueprintModified of maps 31 deep": false,
+      "blueprintModified of maps 32 deep": false,
+      "ai of 65536 bytes": true,
+      "ai of 65537 bytes": false,
+      "ai of 1024 values": true,
+      "ai of 1025 values": false,
+      "ai of 1024 values in a map": true,
+      "ai of 1025 values in a map": false,
+      "ai of 1024 values with binary ones": true,
+      "ai of 1025 values with binary ones": false,
+      "ai of lists 30 deep": true,
+      "ai of lists 31 deep": false,
+      "ai of lists 32 deep": false,
+      "ai of maps 31 deep": false,
+      "ai of maps 32 deep": false
+    }
   },
   "chat": {
     "kinds": [
@@ -121,6 +240,14 @@
     "a number as id": null,
     "version 1.5": null,
     "version -1": null,
+    "version 7": {
+      "id": "bp1",
+      "version": 7
+    },
+    "version 2^53 - 1": {
+      "id": "bp1",
+      "version": 9007199254740991
+    },
     "version 2^53": null,
     "id null": null,
     "version null": null,
@@ -259,10 +386,20 @@
       "preload": true,
       "version": 0
     },
+    "preload false": {
+      "id": "bp1",
+      "preload": false,
+      "version": 0
+    },
     "preload 1": null,
     "public true": {
       "id": "bp1",
       "public": true,
+      "version": 0
+    },
+    "public false": {
+      "id": "bp1",
+      "public": false,
       "version": 0
     },
     "public 1": null,
@@ -271,9 +408,19 @@
       "locked": true,
       "version": 0
     },
+    "locked false": {
+      "id": "bp1",
+      "locked": false,
+      "version": 0
+    },
     "locked 1": null,
     "frozen true": {
       "frozen": true,
+      "id": "bp1",
+      "version": 0
+    },
+    "frozen false": {
+      "frozen": false,
       "id": "bp1",
       "version": 0
     },
@@ -283,15 +430,30 @@
       "unique": true,
       "version": 0
     },
+    "unique false": {
+      "id": "bp1",
+      "unique": false,
+      "version": 0
+    },
     "unique 1": null,
     "scene true": {
       "id": "bp1",
       "scene": true,
       "version": 0
     },
+    "scene false": {
+      "id": "bp1",
+      "scene": false,
+      "version": 0
+    },
     "scene 1": null,
     "disabled true": {
       "disabled": true,
+      "id": "bp1",
+      "version": 0
+    },
+    "disabled false": {
+      "disabled": false,
       "id": "bp1",
       "version": 0
     },
@@ -320,17 +482,33 @@
       "characters": 2083,
       "sha256": "5a64b5ffbd4fbae21260fa7bd32076ea9fe44d3c444e9e61af190139a8205b84"
     },
+    "model in the store": {
+      "id": "bp1",
+      "model": "asset://a.glb",
+      "version": 0
+    },
+    "model as an asset path": null,
+    "model as a data: URL": null,
+    "model 5": null,
     "a long script": {
       "characters": 2084,
       "sha256": "e5caba52f32d25199c83970021ed15d9b6571fcc15bbbe72dabf691cfbf5668e"
     },
+    "script in the store": {
+      "id": "bp1",
+      "script": "asset://a.glb",
+      "version": 0
+    },
+    "script as an asset path": null,
+    "script as a data: URL": null,
+    "script 5": null,
     "an emoji across the end of the name": {
+      "characters": 288,
+      "sha256": "7dc55e100968505fa0c839015a86b821123b76133cdd3d809a8675a7ca58c1b3"
+    },
+    "a surrogate pair across the end of the name": {
       "characters": 289,
       "sha256": "81c951cd4545f03002fe3413053b8efd2d23327fdbf8264f16c84cfa31b73ca4"
-    },
-    "a surrogate pair at the end of the name": {
-      "characters": 290,
-      "sha256": "51089a90ad0ddc458d592ed1ffa3138e0935a37e0008bd1a06ab41216fe8273d"
     },
     "a letter with more marks than a name holds": {
       "characters": 290,
@@ -482,6 +660,8 @@
     },
     "an id of 65 characters": null,
     "an id with a space": null,
+    "an id with a dot": null,
+    "an empty id": null,
     "an id that is taken": null,
     "an unknown blueprint": null,
     "a position at 1e6": {
@@ -512,6 +692,32 @@
     "a position past 1e6": null,
     "a position of two numbers": null,
     "a position with NaN": null,
+    "a quaternion of length 0.9": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a quaternion of length 1.1": null,
     "a quaternion of length 0.91": {
       "blueprint": "bp1",
       "id": "app1",
@@ -596,6 +802,56 @@
       "blueprint": "bp1",
       "id": "app1",
       "mover": "coo",
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": "coo"
+    },
+    "moved by the sender, uploaded by another": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": "coo",
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "uploaded by the sender, moved by another": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
       "pinned": false,
       "position": [
         0,

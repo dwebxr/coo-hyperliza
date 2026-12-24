@@ -10,7 +10,7 @@
  * runs the checkout's modules: give it a checkout you trust. It starts no server.
  */
 import { execFileSync } from 'node:child_process';
-import { readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { registerHooks } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -39,39 +39,32 @@ registerHooks({
 const load = (file) => import(pathToFileURL(path.join(world, 'src/core', file)).href);
 const packets = await load('packets.js');
 const inbound = await load('extras/inboundPolicy.js');
-const { strictDecode } = await load('extras/strictDecode.js');
 const { sanitizeBlueprintAdd } = await load('extras/blueprintPolicy.js');
 const { sanitizeEntityAdd } = await load('extras/entityModifyPolicy.js');
 const { isBlueprintURL } = await load('extras/assetURL.js');
 const chat = await load('extras/chatPolicy.js');
 const cases = await import(pathToFileURL(path.join(support, 'world-contract-cases.ts')).href);
+const { namesSent } = await import(pathToFileURL(path.join(support, 'packet-sends.ts')).href);
 
 const packetNames = [];
 for (let name; (name = packets.packetNameById(packetNames.length)); ) packetNames.push(name);
 
 /**
- * The packets some code that runs in the server names when it sends. Read from the source text, so
- * a send whose name is computed is not found, and code shared with the client counts as the server's.
+ * The packets some code that runs in the server names when it sends (packet-sends.ts). Code shared
+ * with the client counts as the server's; what only the client loads does not.
  */
 function serverPackets() {
-  const clientOnly = /^src\/(client\/|core\/(createClientWorld|createNodeClientWorld|createViewerWorld|extras\/\w+Client|systems\/(Client|Node)\w*|entities\/Player(Local|Remote))\.?)/;
+  const clientOnly = /^src\/(client\/|core\/(createClientWorld|createNodeClientWorld|createViewerWorld|extras\/\w+Client|systems\/(Client|Node)\w*|entities\/PlayerLocal)\.js$)/;
   const found = new Set();
-  for (const entry of readdirSync(path.join(world, 'src'), { recursive: true, withFileTypes: true })) {
-    const file = path.join(entry.parentPath, entry.name);
-    if (!entry.isFile() || !/\.m?js$/.test(entry.name) || /\.test\./.test(entry.name)) continue;
-    if (clientOnly.test(path.relative(world, file).split(path.sep).join('/'))) continue;
-    const text = readFileSync(file, 'utf8');
-    for (const [, name] of text.matchAll(/\b(?:send|broadcast|writePacket|sendTo)\((?:[^'"()]*,)?\s*['"](\w+)['"]/g)) if (packetNames.includes(name)) found.add(name);
+  for (const file of git('ls-files', '--', 'src').split('\n')) {
+    if (!/\.m?js$/.test(file) || /\.test\./.test(file) || clientOnly.test(file)) continue;
+    for (const name of namesSent(readFileSync(path.join(world, file), 'utf8'))) found.add(name);
   }
   return packetNames.filter((name) => found.has(name));
 }
 
-/** The deepest list the world's scan of a client packet accepts, counted in lists below the packet's data */
-function deepest() {
-  for (let levels = 0, data = 0; ; levels++, data = [data]) {
-    if (!strictDecode(packets.writeClientPacket('entityEvent', data), { build: false }).ok) return levels - 1;
-  }
-}
+/** Whether the world takes the packet from a builder's client, by the gate its server puts every packet through */
+const admits = ([name, data]) => !!inbound.createInboundGate({ log() {} }).admit({ id: 'contract' }, packets.writeClientPacket(name, data), { builder: true });
 
 const outcomes = (inputs, run) => Object.fromEntries(Object.entries(inputs).map(([what, input]) => [what, cases.outcome(run(input))]));
 const contract = {
@@ -85,7 +78,7 @@ const contract = {
     defaultBytes: inbound.INBOUND_DEFAULT_BYTE_LIMIT,
     nodes: { ...inbound.INBOUND_NODE_LIMITS },
     defaultNodes: inbound.INBOUND_DEFAULT_NODE_LIMIT,
-    nestedLists: deepest(),
+    admits: outcomes(cases.PACKETS, admits),
   },
   chat: {
     kinds: [...chat.CHAT_KINDS],

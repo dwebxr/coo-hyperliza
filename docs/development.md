@@ -18,7 +18,7 @@ bun run world-contract --world ../coo-world --write    # take that commit as the
 bun run test                                           # what the agent has to follow
 ```
 
-It needs Node.js 22.18 or newer. What it does not show: what a packet's data holds, a packet whose name the server computes, and that the world the agent joins runs that commit.
+It needs Node.js 22.18 or newer in the 22 line, or 24 or newer. CI also checks that the commit is in coo-world's `main`. What it does not show: what a packet's data holds, a packet whose name the server does not write out in the call that sends it, a new field or rule no input asks for, and that the world the agent joins runs that commit.
 
 ## The Two Smokes
 

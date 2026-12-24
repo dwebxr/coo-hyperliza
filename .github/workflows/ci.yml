@@ -51,7 +51,7 @@ jobs:
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: |
           commit=$(node -p "require('./src/plugin-hyperfy/test-support/coo-world-contract.json').commit")
-          git init -q "$RUNNER_TEMP/coo-world"
-          git -C "$RUNNER_TEMP/coo-world" fetch -q --depth 1 https://github.com/dwebxr/coo-world.git "$commit"
-          git -C "$RUNNER_TEMP/coo-world" checkout -q FETCH_HEAD
+          git clone -q --filter=blob:none --no-checkout --single-branch --branch main https://github.com/dwebxr/coo-world.git "$RUNNER_TEMP/coo-world"
+          git -C "$RUNNER_TEMP/coo-world" merge-base --is-ancestor "$commit" origin/main
+          git -C "$RUNNER_TEMP/coo-world" checkout -q --detach "$commit"
           bun run world-contract --world "$RUNNER_TEMP/coo-world"

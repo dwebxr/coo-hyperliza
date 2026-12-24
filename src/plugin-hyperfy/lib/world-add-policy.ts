@@ -3,8 +3,7 @@
  * relays them: its field policies, src/core/extras/blueprintPolicy.js (sanitizeBlueprintAdd) and
  * src/core/extras/entityModifyPolicy.js (sanitizeEntityAdd). Each rule names the function it mirrors;
  * lib/world-contract.test.ts compares the outcomes with coo-world's own at a fixed commit.
- * The server refuses an add these turn down (and takes the app back from the sender), and stores
- * what they return: the agent adds and announces that same normalised value, or nothing.
+ * The server refuses an add these turn down, and stores what they return: the agent adds and announces that same normalised value, or nothing.
  *
  * Not mirrored: the world-wide budgets the server checks after the field policy (all blueprints
  * together within WORLD_BLUEPRINT_BYTES, and the join snapshot's room: Blueprints.js
@@ -51,6 +50,7 @@ export function isBlueprintURL(value: unknown): boolean {
 }
 
 // chatPolicy.js cutText: at most `max` UTF-16 units, cut between grapheme clusters
+// (between code points where the first cluster alone is longer)
 const segmenter = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter() : null;
 function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -110,9 +110,9 @@ function walk(value: unknown, depth: number, state: { items: number }): Json {
 /**
  * blueprintPolicy.js sanitize (an add: sanitizeBlueprintAdd): the blueprint the server
  * stores, or why it refuses the add. Unknown fields and undefined values go; `id` is a
- * string of 1 to 64 characters, `version` a whole number of 0 or more, the flags
+ * string of 1 to 64 characters, `version` a safe whole number of 0 or more, the flags
  * booleans; `image` and `props` null or a plain object of plain JSON within walk's limits,
- * an image's `url` an asset or http(s) URL; the text fields null or text, cut to their
+ * an image's `url` null, an asset or an http(s) URL; the text fields null or text, cut to their
  * limits, `model` and `script` an asset or http(s) URL; `id` and `version` present.
  */
 export function sanitizeBlueprintAdd(data: unknown): Sanitized<Record<string, unknown>> {

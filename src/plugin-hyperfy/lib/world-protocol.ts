@@ -84,7 +84,8 @@ export type PacketName = (typeof PACKET_NAMES)[number];
 
 /**
  * What the agent does with each packet when the world sends it. 'handle': the engine, or a module
- * here, has a handler for it; 'ignore': the server may send it and the agent has no use for it;
+ * here, has a handler for it; 'ignore': the server sends it, or code it shares with the
+ * client names it, and the agent has no use for it;
  * 'client-only': only clients send it. Every packet has to be here (the type), a packet coo-world's
  * server sends must be one of the first two, and what is declared handled is what has a handler
  * (lib/world-contract.test.ts).
