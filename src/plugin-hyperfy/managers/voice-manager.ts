@@ -370,8 +370,10 @@ export class VoiceManager {
   private async processTranscription(participant: string, utterance: Utterance, presence: object) {
     let transcript: unknown;
     try {
-      // One attempt through the registered model
-      if (!this.runtime.getModel(ModelType.TRANSCRIPTION)) return;
+      // One attempt, by the registered model itself: runtime.useModel would also write what it is
+      // given and what it answers to the database (its record of model calls)
+      const speechToText = this.runtime.getModel(ModelType.TRANSCRIPTION);
+      if (!speechToText) return;
       const pcm = Buffer.concat(utterance.buffers, utterance.bytes);
       utterance.buffers.length = 0;
       const budget = getUsageBudget();
@@ -383,7 +385,7 @@ export class VoiceManager {
         return;
       }
       logger.debug('Starting transcription...');
-      transcript = await this.runtime.useModel(ModelType.TRANSCRIPTION, Buffer.concat([getWavHeader(pcm.length, 48000), pcm]));
+      transcript = await speechToText(this.runtime, Buffer.concat([getWavHeader(pcm.length, 48000), pcm]) as any);
     } catch (error) {
       console.error(`Error transcribing audio for user ${participant}:`, error);
       return;
@@ -409,7 +411,6 @@ export class VoiceManager {
       logger.info(DROPPED_TRANSCRIPT);
       return;
     }
-    console.log("[VOICE MANAGER] Transcription: ", text)
     // Into the connection's one conversation queue, as a message of its speaker: it waits its turn
     // behind what was typed or said before it, by the queue's rules (lib/chat-intake.ts), so two
     // people speaking at once are answered one after the other instead of the later turn taking
