@@ -28,7 +28,7 @@ const DEFAULT_MODEL = 'claude-haiku-5-5';
 const DEFAULT_EFFORT: Effort = 'low';
 const DEFAULT_MAX_TOKENS = 16000;
 const IMAGE_DESCRIPTION_MAX_TOKENS = 4096;
-// The agent talks in real time and holds an activity lock while generating; this deadline
+// The agent talks in real time and holds an activity lock while generating (until its turn is cancelled); this deadline
 // covers both attempts, the wait between them and reading the response body.
 const GENERATION_DEADLINE_MS = 60_000;
 

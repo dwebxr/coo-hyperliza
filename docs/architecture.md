@@ -71,7 +71,7 @@ src/
 │   │   ├── voice-playback.ts    # What it says: speech, playback queue
 │   │   ├── emote-manager.ts     # Emote control
 │   │   ├── build-manager.ts     # Scene edits
-│   │   ├── guards.ts            # Activity lock: no autonomous step while a message is handled
+│   │   ├── guards.ts            # Activity lock: no autonomous step while a chat or voice turn is in progress (until it ends or is cancelled)
 │   │   └── puppeteer-manager.ts # Snapshots: drives the render page in headless Chromium
 │   ├── public/puppeteer/, public/scripts/  # The render page's source (bundled by scripts/build-assets.mjs)
 │   ├── public/assets/, avatars/, emotes/   # The bundled environment, avatar and emote clips

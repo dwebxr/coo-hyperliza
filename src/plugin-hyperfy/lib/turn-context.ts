@@ -113,18 +113,20 @@ export function runTurn<T>(init: TurnInit, fn: () => Promise<T>): Promise<T> {
   });
   controllers.set(turn, own);
   const listeners: [AbortSignal, () => void][] = [];
+  // Only until it is cancelled or completes: a completed turn's signal does not follow its session
+  // or slot (see TurnContext.signal), and a cancelled one may never settle
+  const unlink = () => {
+    for (const [signal, abort] of listeners.splice(0)) signal.removeEventListener('abort', abort);
+  };
+  own.signal.addEventListener('abort', unlink, { once: true });
   for (const [signal, fallback] of sources) {
     const abort = () => own.abort(new TurnCancelled(reasonOf(signal, fallback)));
     if (signal.aborted) abort();
-    else {
+    else if (!own.signal.aborted) {
       signal.addEventListener('abort', abort, { once: true });
       listeners.push([signal, abort]);
     }
   }
-  // Only while it runs: a completed turn's signal does not follow its session or slot (see TurnContext.signal)
-  const unlink = () => {
-    for (const [signal, abort] of listeners) signal.removeEventListener('abort', abort);
-  };
   return store.run({ turn, usageOrigin: USAGE_ORIGIN[turn.origin] }, fn).finally(unlink);
 }
 

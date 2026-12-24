@@ -175,9 +175,6 @@ export const messageReceivedHandler = async ({
   const turn = currentTurn();
   const callback = platformCallback;
   const delivered = () => turnDelivered(turn);
-  // Set up timeout monitoring
-  const timeoutDuration = 60 * 60 * 1000; // 1 hour
-  let timeoutId: NodeJS.Timeout | undefined = undefined;
   try {
     logger.info(`[Bootstrap] Message received from ${message.entityId} in room ${message.roomId}`);
     // Generate a new response ID
@@ -198,301 +195,251 @@ export const messageReceivedHandler = async ({
     const runId = asUUID(crypto.randomUUID());
     const startTime = Date.now();
     // Every message the Hyperfy managers hand over has an id; core's run events require one
-    const messageId = message.id as UUID;
+    const run = () => ({ runtime, runId, messageId: message.id as UUID, roomId: message.roomId, entityId: message.entityId, startTime, source: 'messageHandler' });
 
-    // Emit run started event
-    await runtime.emitEvent(EventType.RUN_STARTED, {
-      runtime,
-      runId,
-      messageId,
-      roomId: message.roomId,
-      entityId: message.entityId,
-      startTime,
-      status: 'started',
-      source: 'messageHandler',
-    });
+    // Whether this is still the latest response ID for this agent+room. Turns of one connection run
+    // one at a time (lib/chat-intake.ts), so a newer one only starts while this one runs when this
+    // one outlived its slot; either way this turn does nothing more.
+    const superseded = (discarded: string): boolean => {
+      if (agentResponses.get(message.roomId) === responseId) return false;
+      logger.info(`${discarded} discarded - newer message being processed for agent: ${runtime.agentId}, room: ${message.roomId}`);
+      if (turn) cancelTurn(turn, 'a newer message took its place');
+      return true;
+    };
+    const forgetResponseId = () => {
+      agentResponses.delete(message.roomId);
+      if (agentResponses.size === 0) {
+        latestResponseIds.delete(runtime.agentId);
+      }
+    };
 
-    const timeoutPromise = new Promise<never>((_, reject) => {
-      timeoutId = setTimeout(async () => {
-        await runtime.emitEvent(EventType.RUN_TIMEOUT, {
-          runtime,
-          runId,
-          messageId,
-          roomId: message.roomId,
-          entityId: message.entityId,
-          startTime,
-          status: 'timeout',
-          endTime: Date.now(),
-          duration: Date.now() - startTime,
-          error: 'Run exceeded 60 minute timeout',
-          source: 'messageHandler',
+    await runtime.emitEvent(EventType.RUN_STARTED, { ...run(), status: 'started' });
+
+    let runError: string | undefined;
+    // Set by the Hyperfy message/voice managers
+    const metadata = (message.content?.metadata ?? {}) as { directlyAddressed?: boolean; soloPlayer?: boolean };
+    const addressed = !!(metadata.directlyAddressed || metadata.soloPlayer);
+    const fromSelf = message.entityId === runtime.agentId;
+    try {
+      if (fromSelf) {
+        logger.debug(`[Bootstrap] Skipping message from self (${runtime.agentId})`);
+        throw new Error('Message is from the agent itself');
+      }
+
+      logger.debug(
+        `[Bootstrap] Processing message: ${truncateToCompleteSentence(message.content.text || '', 50)}...`
+      );
+
+      // First, save the incoming message. Nothing in this agent searches memories by embedding,
+      // so a missing or failing embedding provider must not stop the reply.
+      logger.debug('[Bootstrap] Saving message to memory and embeddings');
+      const embedding = runtime.getModel(ModelType.TEXT_EMBEDDING)
+        ? runtime.addEmbeddingToMemory(message).catch((error) => {
+            logger.warn(`[Bootstrap] Embedding failed, continuing without it: ${error?.message || error}`);
+          })
+        : undefined;
+      await Promise.all([embedding, runtime.createMemory(message, 'messages')]);
+
+      if (await ignoredAsMuted(runtime, message.roomId, message.content.text)) {
+        logger.debug(`[Bootstrap] Ignoring muted room ${message.roomId}`);
+        return;
+      }
+
+      // Simple requests from the player talking to the agent need no model call
+      if (addressed && (await handleSimpleCommand(runtime, message, callback))) {
+        return;
+      }
+
+      if (!getUsageBudget().aiAvailable()) {
+        if (addressed) await replyWithoutAi(runtime, message, callback);
+        return;
+      }
+
+      // Composed once and reused for the response prompt; recomposing re-runs every provider.
+      let state = await runtime.composeState(
+        message,
+      );
+
+      let shouldRespond = false;
+
+      if (addressed) {
+        logger.debug(
+          `[Bootstrap] Skipping shouldRespond check for ${runtime.character.name} (directlyAddressed=${!!metadata.directlyAddressed}, soloPlayer=${!!metadata.soloPlayer})`
+        );
+        shouldRespond = true;
+      } else {
+        const shouldRespondPrompt = composePromptFromState({
+          state,
+          template: hyperfyShouldRespondTemplate,
         });
-        reject(new Error('Run exceeded 60 minute timeout'));
-      }, timeoutDuration);
-    });
-
-    const processingPromise = (async () => {
-      let runError: string | undefined;
-      // Set by the Hyperfy message/voice managers
-      const metadata = (message.content?.metadata ?? {}) as { directlyAddressed?: boolean; soloPlayer?: boolean };
-      const addressed = !!(metadata.directlyAddressed || metadata.soloPlayer);
-      const fromSelf = message.entityId === runtime.agentId;
-      try {
-        if (fromSelf) {
-          logger.debug(`[Bootstrap] Skipping message from self (${runtime.agentId})`);
-          throw new Error('Message is from the agent itself');
-        }
 
         logger.debug(
-          `[Bootstrap] Processing message: ${truncateToCompleteSentence(message.content.text || '', 50)}...`
+          `[Bootstrap] Evaluating response for ${runtime.character.name}\nPrompt: ${shouldRespondPrompt}`
         );
 
-        // First, save the incoming message. Nothing in this agent searches memories by embedding,
-        // so a missing or failing embedding provider must not stop the reply.
-        logger.debug('[Bootstrap] Saving message to memory and embeddings');
-        const embedding = runtime.getModel(ModelType.TEXT_EMBEDDING)
-          ? runtime.addEmbeddingToMemory(message).catch((error) => {
-              logger.warn(`[Bootstrap] Embedding failed, continuing without it: ${error?.message || error}`);
-            })
-          : undefined;
-        await Promise.all([embedding, runtime.createMemory(message, 'messages')]);
+        const response = await runtime.useModel(ModelType.TEXT_SMALL, forPurpose('should-respond', {
+          prompt: shouldRespondPrompt,
+        }));
 
-        if (await ignoredAsMuted(runtime, message.roomId, message.content.text)) {
-          logger.debug(`[Bootstrap] Ignoring muted room ${message.roomId}`);
-          return;
-        }
-
-        // Simple requests from the player talking to the agent need no model call
-        if (addressed && (await handleSimpleCommand(runtime, message, callback))) {
-          return;
-        }
-
-        if (!getUsageBudget().aiAvailable()) {
-          if (addressed) await replyWithoutAi(runtime, message, callback);
-          return;
-        }
-
-        // Composed once and reused for the response prompt; recomposing re-runs every provider.
-        let state = await runtime.composeState(
-          message,
+        logger.debug(
+          `[Bootstrap] Response evaluation for ${runtime.character.name}:\n${response}`
         );
 
-        let shouldRespond = false;
+        const responseObject = parseKeyValueXml(response);
+        logger.debug(`[Bootstrap] Parsed response: ${JSON.stringify(responseObject)}`);
 
-        if (addressed) {
-          logger.debug(
-            `[Bootstrap] Skipping shouldRespond check for ${runtime.character.name} (directlyAddressed=${!!metadata.directlyAddressed}, soloPlayer=${!!metadata.soloPlayer})`
-          );
-          shouldRespond = true;
-        } else {
-          const shouldRespondPrompt = composePromptFromState({
-            state,
-            template: hyperfyShouldRespondTemplate,
-          });
+        shouldRespond = responseObject?.action === 'RESPOND';
+      }
 
-          logger.debug(
-            `[Bootstrap] Evaluating response for ${runtime.character.name}\nPrompt: ${shouldRespondPrompt}`
-          );
+      let responseMessages: Memory[] = [];
 
-          const response = await runtime.useModel(ModelType.TEXT_SMALL, forPurpose('should-respond', {
-            prompt: shouldRespondPrompt,
+      if (shouldRespond) {
+        const prompt = composePromptFromState({
+          state,
+          template: hyperfyMessageHandlerTemplate,
+        });
+
+        let responseContent: Content | null = null;
+
+        // Retried only when the reply could not be parsed; an empty thought is fine
+        let attempts = 0;
+
+        while (attempts < MAX_REPLY_ATTEMPTS && !responseContent) {
+          let response = await runtime.useModel(ModelType.TEXT_LARGE, forPurpose('chat', {
+            prompt,
           }));
 
-          logger.debug(
-            `[Bootstrap] Response evaluation for ${runtime.character.name}:\n${response}`
-          );
+          logger.debug('[Bootstrap] *** Raw LLM Response ***\n', response);
 
-          const responseObject = parseKeyValueXml(response);
-          logger.debug(`[Bootstrap] Parsed response: ${JSON.stringify(responseObject)}`);
+          // Attempt to parse the XML response
+          const parsedXml = parseKeyValueXml(response);
+          logger.debug({ parsedXml }, '[Bootstrap] *** Parsed XML Content ***');
 
-          shouldRespond = responseObject?.action === 'RESPOND';
+          // Map parsed XML to Content type, handling potential missing fields
+          if (parsedXml) {
+            let actions = readActionNames(parsedXml) || ['IGNORE'];
+
+            // Reorder actions so 'REPLY' always comes first if present
+            const replyIndex = actions.findIndex(a => a.toUpperCase() === 'REPLY');
+            if (replyIndex !== -1) {
+              actions = ['REPLY', ...actions.filter((a, i) => i !== replyIndex)];
+            }
+
+            // Deduplicate actions
+            actions = Array.from(new Set(actions.map(a => a.toUpperCase())));
+
+            responseContent = {
+              ...parsedXml,
+              thought: readString(parsedXml, 'thought') || '',
+              actions,
+              providers: readStringList(parsedXml, 'providers') || [],
+              text: readString(parsedXml, 'text') || '',
+              simple: parsedXml.simple === true,
+            };
+          } else {
+            responseContent = null;
+          }
+
+          attempts++;
+          if (!responseContent && attempts < MAX_REPLY_ATTEMPTS) {
+            logger.warn('[Bootstrap] *** Could not parse the reply, retrying once... ***');
+          }
         }
 
-        let responseMessages: Memory[] = [];
+        if (superseded('Response')) return;
+        // The answer came back for a turn that may no longer act: none of its plan is run
+        turn?.assertLive();
 
-        if (shouldRespond) {
-          const prompt = composePromptFromState({
-            state,
-            template: hyperfyMessageHandlerTemplate,
-          });
+        if (responseContent && message.id) {
+          responseContent.inReplyTo = createUniqueUuid(runtime, message.id);
 
-          let responseContent: Content | null = null;
-
-          // Retried only when the reply could not be parsed; an empty thought is fine
-          let attempts = 0;
-
-          while (attempts < MAX_REPLY_ATTEMPTS && !responseContent) {
-            let response = await runtime.useModel(ModelType.TEXT_LARGE, forPurpose('chat', {
-              prompt,
-            }));
-
-            logger.debug('[Bootstrap] *** Raw LLM Response ***\n', response);
-
-            // Attempt to parse the XML response
-            const parsedXml = parseKeyValueXml(response);
-            logger.debug({ parsedXml }, '[Bootstrap] *** Parsed XML Content ***');
-
-            // Map parsed XML to Content type, handling potential missing fields
-            if (parsedXml) {
-              let actions = readActionNames(parsedXml) || ['IGNORE'];
-
-              // Reorder actions so 'REPLY' always comes first if present
-              const replyIndex = actions.findIndex(a => a.toUpperCase() === 'REPLY');
-              if (replyIndex !== -1) {
-                actions = ['REPLY', ...actions.filter((a, i) => i !== replyIndex)];
-              }
-
-              // Deduplicate actions
-              actions = Array.from(new Set(actions.map(a => a.toUpperCase())));
-
-              responseContent = {
-                ...parsedXml,
-                thought: readString(parsedXml, 'thought') || '',
-                actions,
-                providers: readStringList(parsedXml, 'providers') || [],
-                text: readString(parsedXml, 'text') || '',
-                simple: parsedXml.simple === true,
-              };
-            } else {
-              responseContent = null;
-            }
-
-            attempts++;
-            if (!responseContent && attempts < MAX_REPLY_ATTEMPTS) {
-              logger.warn('[Bootstrap] *** Could not parse the reply, retrying once... ***');
-            }
-          }
-
-          // Check if this is still the latest response ID for this agent+room. Turns of one
-          // connection run one at a time (lib/chat-intake.ts), so a newer one only starts while
-          // this one runs when this one outlived its slot; either way this turn does nothing more.
-          const currentResponseId = agentResponses.get(message.roomId);
-          if (currentResponseId !== responseId) {
-            logger.info(
-              `Response discarded - newer message being processed for agent: ${runtime.agentId}, room: ${message.roomId}`
-            );
-            if (turn) cancelTurn(turn, 'a newer message took its place');
-            return;
-          }
-          // The answer came back for a turn that may no longer act: none of its plan is run
-          turn?.assertLive();
-
-          if (responseContent && message.id) {
-            responseContent.inReplyTo = createUniqueUuid(runtime, message.id);
-
-            const responseMesssage = {
-              id: asUUID(crypto.randomUUID()),
-              entityId: runtime.agentId,
-              agentId: runtime.agentId,
-              content: responseContent,
-              roomId: message.roomId,
-              createdAt: Date.now(),
-            };
-
-            responseMessages = [responseMesssage];
-          }
-
-          // Clean up the response ID
-          agentResponses.delete(message.roomId);
-          if (agentResponses.size === 0) {
-            latestResponseIds.delete(runtime.agentId);
-          }
-
-          if (responseContent?.providers?.length && responseContent?.providers?.length > 0) {
-            state = await runtime.composeState(message, responseContent?.providers || []);
-          }
-
-          // An action that runs out of budget or is declined stops the rest of the plan (the error
-          // propagates); the catch below answers only if nothing reached the player before that
-          await runtime.processActions(message, responseMessages, state, callback);
-          
-          await runtime.evaluate(message, state, shouldRespond, callback, responseMessages);
-        } else {
-          // Handle the case where the agent decided not to respond
-          logger.debug('[Bootstrap] Agent decided not to respond (shouldRespond is false).');
-
-          // Check if we still have the latest response ID
-          const currentResponseId = agentResponses.get(message.roomId);
-          if (currentResponseId !== responseId) {
-            logger.info(
-              `Ignore response discarded - newer message being processed for agent: ${runtime.agentId}, room: ${message.roomId}`
-            );
-            if (turn) cancelTurn(turn, 'a newer message took its place');
-            return; // Stop processing if a newer message took over
-          }
-
-          if (!message.id) {
-            logger.error('[Bootstrap] Message ID is missing, cannot create ignore response.');
-            return;
-          }
-
-          // Construct a minimal content object indicating ignore, include a generic thought
-          const ignoreContent: Content = {
-            thought: 'Agent decided not to respond to this message.',
-            actions: ['IGNORE'],
-            simple: true, // Treat it as simple for callback purposes
-            inReplyTo: createUniqueUuid(runtime, message.id), // Reference original message
+          const responseMesssage = {
+            id: asUUID(crypto.randomUUID()),
+            entityId: runtime.agentId,
+            agentId: runtime.agentId,
+            content: responseContent,
+            roomId: message.roomId,
+            createdAt: Date.now(),
           };
 
-          // The callback persists the ignore content to memory
-          await callback(ignoreContent);
-
-          // Clean up the response ID since we handled it
-          agentResponses.delete(message.roomId);
-          if (agentResponses.size === 0) {
-            latestResponseIds.delete(runtime.agentId);
-          }
-
-          // Optionally, evaluate the decision to ignore (if relevant evaluators exist)
-          // await runtime.evaluate(message, state, shouldRespond, callback, []);
+          responseMessages = [responseMesssage];
         }
 
-      } catch (error: any) {
-        runError = error?.message || String(error);
-        // Said here, because nothing else says it: the turn ends without a reply, and the run event
-        // below is printed nowhere. A provider that throws, or a model request the API turns down
-        // (a retired model, a key it no longer takes, no credit left), otherwise leaves the agent
-        // silent with nothing in the log. (The agent's own message is not a failed turn.)
-        // A summary of the turn, whatever a callee logged itself. The fallback reply below may
-        // still follow it, and a reply that went out before the failure stays said.
-        if (error instanceof TurnCancelled) {
-          logger.info(`[Bootstrap] Turn cancelled: ${oneLine(String(runError), FAILED_TURN_LOG_MAX)}`);
-        } else if (!fromSelf) {
-          logger.warn(`[Bootstrap] Turn handling failed: ${failedTurnText(error)}`);
+        forgetResponseId();
+
+        if (responseContent?.providers?.length && responseContent?.providers?.length > 0) {
+          state = await runtime.composeState(message, responseContent?.providers || []);
         }
-        // The budget ran out, or the model declined, before the player got anything: answer anyway,
-        // without a model call. Nothing is added when a reply (e.g. REPLY before the failing
-        // action) already reached them.
-        if (addressed && !delivered()) {
-          const fallback =
-            error instanceof AiBudgetExceededError
-              ? () => replyWithoutAi(runtime, message, callback, { throttle: false })
-              : error instanceof AnthropicRefusalError
-                ? () => replyDeclined(runtime, message, callback)
-                : null;
-          await fallback?.().catch((e) => logger.warn('[Bootstrap] Fallback reply failed:', e));
+
+        // An action that runs out of budget or is declined stops the rest of the plan (the error
+        // propagates); the catch below answers only if nothing reached the player before that
+        await runtime.processActions(message, responseMessages, state, callback);
+        
+        await runtime.evaluate(message, state, shouldRespond, callback, responseMessages);
+      } else {
+        // Handle the case where the agent decided not to respond
+        logger.debug('[Bootstrap] Agent decided not to respond (shouldRespond is false).');
+
+        if (superseded('Ignore response')) return;
+
+        if (!message.id) {
+          logger.error('[Bootstrap] Message ID is missing, cannot create ignore response.');
+          return;
         }
-      } finally {
-        // Emitted on every path, including early returns (muted room, superseded response)
-        await runtime.emitEvent(EventType.RUN_ENDED, {
-          runtime,
-          runId,
-          messageId: message.id,
-          roomId: message.roomId,
-          entityId: message.entityId,
-          startTime,
-          status: runError ? 'error' : 'completed',
-          endTime: Date.now(),
-          duration: Date.now() - startTime,
-          ...(runError ? { error: runError } : {}),
-          source: 'messageHandler',
-        } as any).catch((error) => logger.warn('[Bootstrap] RUN_ENDED handler failed:', error));
+
+        // Construct a minimal content object indicating ignore, include a generic thought
+        const ignoreContent: Content = {
+          thought: 'Agent decided not to respond to this message.',
+          actions: ['IGNORE'],
+          simple: true, // Treat it as simple for callback purposes
+          inReplyTo: createUniqueUuid(runtime, message.id), // Reference original message
+        };
+
+        // The callback persists the ignore content to memory
+        await callback(ignoreContent);
+
+        forgetResponseId();
+
+        // Optionally, evaluate the decision to ignore (if relevant evaluators exist)
+        // await runtime.evaluate(message, state, shouldRespond, callback, []);
       }
-    })();
 
-    await Promise.race([processingPromise, timeoutPromise]);
+    } catch (error: any) {
+      runError = error?.message || String(error);
+      // Said here, because nothing else says it: the turn ends without a reply, and the run event
+      // below is printed nowhere. A provider that throws, or a model request the API turns down
+      // (a retired model, a key it no longer takes, no credit left), otherwise leaves the agent
+      // silent with nothing in the log. (The agent's own message is not a failed turn.)
+      // A summary of the turn, whatever a callee logged itself. The fallback reply below may
+      // still follow it, and a reply that went out before the failure stays said.
+      if (error instanceof TurnCancelled) {
+        logger.info(`[Bootstrap] Turn cancelled: ${oneLine(String(runError), FAILED_TURN_LOG_MAX)}`);
+      } else if (!fromSelf) {
+        logger.warn(`[Bootstrap] Turn handling failed: ${failedTurnText(error)}`);
+      }
+      // The budget ran out, or the model declined, before the player got anything: answer anyway,
+      // without a model call. Nothing is added when a reply (e.g. REPLY before the failing
+      // action) already reached them.
+      if (addressed && !delivered()) {
+        const fallback =
+          error instanceof AiBudgetExceededError
+            ? () => replyWithoutAi(runtime, message, callback, { throttle: false })
+            : error instanceof AnthropicRefusalError
+              ? () => replyDeclined(runtime, message, callback)
+              : null;
+        await fallback?.().catch((e) => logger.warn('[Bootstrap] Fallback reply failed:', e));
+      }
+    } finally {
+      // Emitted on every path, including early returns (muted room, superseded response)
+      await runtime.emitEvent(EventType.RUN_ENDED, {
+        ...run(),
+        status: runError ? 'error' : 'completed',
+        endTime: Date.now(),
+        duration: Date.now() - startTime,
+        ...(runError ? { error: runError } : {}),
+      } as any).catch((error) => logger.warn('[Bootstrap] RUN_ENDED handler failed:', error));
+    }
   } finally {
-    clearTimeout(timeoutId);
     onComplete?.();
   }
 };

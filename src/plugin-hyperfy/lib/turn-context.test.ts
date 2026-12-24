@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { describe, expect, it, vi } from 'vitest';
 import { currentOrigin, runWithOrigin } from '../../usage-budget';
 import { TurnCancelled, assertTurnLive, cancelTurn, currentTurn, neverAbortedSignal, runTurn, type TurnContext, type TurnInit } from './turn-context';
@@ -56,6 +57,20 @@ describe('TurnContext', () => {
 });
 
 describe('a turn may act only while it is live', () => {
+  it.each([
+    ['its slot ran out', (slot: AbortController, _context: TurnContext) => slot.abort()],
+    ['a newer turn took its place', (_slot: AbortController, context: TurnContext) => cancelTurn(context, 'newer')],
+  ] as const)('listens to its session and slot no longer once it is cancelled, also when it never settles (%s)', async (_why, cancel) => {
+    const [session, slot] = [new AbortController(), new AbortController()];
+    const { context } = running(turn({ signal: session.signal, cancel: slot.signal }));
+    const listening = () => [session, slot].map(({ signal }) => getEventListeners(signal, 'abort').length);
+    expect(listening()).toEqual([1, 1]);
+    cancel(slot, context);
+    expect(context.live).toBe(false);
+    expect(context.signal.aborted).toBe(true);
+    expect(listening()).toEqual([0, 0]);
+  });
+
   it('is live, with a signal that has not fired, while nothing ended it', async () => {
     const { context, release, done } = running(turn());
     expect(context.live).toBe(true);

@@ -95,6 +95,56 @@ describe('messageReceivedHandler and a turn that may no longer act', () => {
     expect(older!.live).toBe(false);
     expect(() => older!.assertLive()).toThrow('a newer message took its place');
   });
+
+  it('cancels it also when the model then says not to answer: no decision to ignore is recorded for it', async () => {
+    const { runtime, message } = setup({ embeddingModel: false });
+    // Said to nobody in particular, so the model is asked whether to answer
+    message.content = { text: 'nice weather' };
+    let finishFirst!: (answer: string) => void;
+    const ignore = '<response><action>IGNORE</action></response>';
+    runtime.useModel.mockImplementationOnce(() => new Promise((resolve) => (finishFirst = resolve))).mockResolvedValue(ignore);
+    const [olderSaid, newerSaid] = [vi.fn(), vi.fn()];
+    let older: ReturnType<typeof currentTurn>;
+    const first = inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, async () => {
+      older = currentTurn();
+      await messageReceivedHandler({ runtime, message, callback: olderSaid } as any);
+    });
+    await vi.waitFor(() => expect(runtime.useModel).toHaveBeenCalledTimes(1));
+    await inTurn({ origin: 'chat', world: {}, requesterId: 'p2' }, () => messageReceivedHandler({ runtime, message: { ...message, id: '00000000-0000-0000-0000-000000000002' }, callback: newerSaid } as any));
+    expect(newerSaid.mock.calls).toEqual([[expect.objectContaining({ actions: ['IGNORE'], simple: true })]]);
+    finishFirst(ignore);
+    await first;
+    expect(olderSaid).not.toHaveBeenCalled();
+    expect(() => older!.assertLive()).toThrow('a newer message took its place');
+  });
+});
+
+describe('messageReceivedHandler tells core of a run', () => {
+  const RUN = expect.stringMatching(/^[0-9a-f-]{36}$/);
+  const shared = (runtime: any, message: any) => ({ runtime, runId: RUN, messageId: message.id, roomId: message.roomId, entityId: message.entityId, startTime: expect.any(Number), source: 'messageHandler' });
+  const ended = { endTime: expect.any(Number), duration: expect.any(Number) };
+
+  it.each([
+    ['a turn that answered', () => {}, { status: 'completed' }, 1],
+    ['a message in a muted room', (runtime: any) => runtime.getParticipantUserState.mockResolvedValue('MUTED'), { status: 'completed' }, 0],
+    ['a turn that failed', (runtime: any) => runtime.composeState.mockRejectedValue(new Error('no state')), { status: 'error', error: 'no state' }, 0],
+  ] as const)('once when it starts and once when it ended: %s', async (_what, arrange, end, plansRun) => {
+    const { runtime, message } = setup({ embeddingModel: false });
+    // Not by name: a muted room answers to that
+    message.content.text = 'hello';
+    arrange(runtime);
+    // Told last, after the run has ended
+    const onComplete = vi.fn(() => expect(runtime.emitEvent).toHaveBeenLastCalledWith('RUN_ENDED', expect.anything()));
+    await messageReceivedHandler({ runtime, message, callback: vi.fn(), onComplete } as any);
+    expect(runtime.processActions).toHaveBeenCalledTimes(plansRun);
+    expect(runtime.emitEvent.mock.calls).toEqual([
+      ['RUN_STARTED', { ...shared(runtime, message), status: 'started' }],
+      ['RUN_ENDED', { ...shared(runtime, message), ...ended, ...end }],
+    ]);
+    const [[, started], [, finished]] = runtime.emitEvent.mock.calls;
+    expect(finished.runId).toBe(started.runId);
+    expect(onComplete).toHaveBeenCalledTimes(1);
+  });
 });
 
 describe('messageReceivedHandler and the agent\'s own messages', () => {
