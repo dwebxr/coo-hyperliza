@@ -4,7 +4,21 @@
 
 `bun run test` runs the tests (vitest, under Node; they reach nothing but 127.0.0.1) and `bun run typecheck` the type check (`strict`).
 
-On GitHub, `.github/workflows/ci.yml` runs both and the build for every pull request and for `main`, on Node 24. It has read access only, uses no secret, and pins the actions it uses by commit. It does not run the smokes.
+On GitHub, `.github/workflows/ci.yml` runs both, the build and the protocol check below for every pull request and for `main`, on Node 24. It has read access only, uses no secret, and pins the actions it uses by commit. It does not run the smokes.
+
+## The Protocol of coo-world
+
+The agent keeps its own copy of coo-world's packet table, packet limits, chat kinds and rules for what a builder adds (`src/plugin-hyperfy/lib/world-protocol.ts`, `chat-intake.ts`, `world-add-policy.ts`). `src/plugin-hyperfy/test-support/coo-world-contract.json` holds the same from coo-world itself, at the commit it names: names, numbers, and what coo-world's own functions answer to a list of inputs. `bun run test` compares the two offline, and CI checks that the file is what that commit gives. Every packet also has to be declared in `SERVER_PACKETS` as one the agent handles, ignores, or that only clients send.
+
+When coo-world changes, from a checkout of the new commit (its modules are run, so one you trust):
+
+```bash
+bun run world-contract --world ../coo-world            # what differs from the contract file
+bun run world-contract --world ../coo-world --write    # take that commit as the contract
+bun run test                                           # what the agent has to follow
+```
+
+It needs Node.js 22.18 or newer in the 22 line, or 24 or newer. CI also checks that the commit is in coo-world's `main`. What it does not show: what a packet's data holds, a packet whose name the server does not write out in the call that sends it, a new field or rule no input asks for, and that the world the agent joins runs that commit.
 
 ## The Two Smokes
 

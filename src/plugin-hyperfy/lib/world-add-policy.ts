@@ -1,9 +1,9 @@
 /**
  * What coo-world's server does with a blueprint and an app a builder adds, before it stores and
  * relays them: its field policies, src/core/extras/blueprintPolicy.js (sanitizeBlueprintAdd) and
- * src/core/extras/entityModifyPolicy.js (sanitizeEntityAdd). Each rule names the line it mirrors.
- * The server refuses an add these turn down (and takes the app back from the sender), and stores
- * what they return: the agent adds and announces that same normalised value, or nothing.
+ * src/core/extras/entityModifyPolicy.js (sanitizeEntityAdd). Each rule names the function it mirrors;
+ * lib/world-contract.test.ts compares the outcomes with coo-world's own at a fixed commit.
+ * The server refuses an add these turn down, and stores what they return: the agent adds and announces that same normalised value, or nothing.
  *
  * Not mirrored: the world-wide budgets the server checks after the field policy (all blueprints
  * together within WORLD_BLUEPRINT_BYTES, and the join snapshot's room: Blueprints.js
@@ -18,14 +18,14 @@ type Json = null | string | number | boolean | Json[] | { [key: string]: Json };
 
 const has = (obj: object, key: string) => Object.prototype.hasOwnProperty.call(obj, key);
 
-/** entityModifyPolicy.js:25 isPlainObject */
+/** entityModifyPolicy.js isPlainObject */
 export function isPlainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== 'object') return false;
   const proto = Object.getPrototypeOf(value);
   return proto === Object.prototype || proto === null;
 }
 
-// assetURL.js:8 ASSET_NAME, :11 assetName
+// assetURL.js ASSET_NAME, assetName
 const ASSET_NAME = /^[A-Za-z0-9._-]{1,128}$/;
 function assetName(url: unknown): string | null {
   if (typeof url !== 'string' || !url.startsWith('asset://')) return null;
@@ -33,7 +33,7 @@ function assetName(url: unknown): string | null {
   return ASSET_NAME.test(name) && name !== '.' && name !== '..' ? name : null;
 }
 
-/** assetURL.js:119 isHttpURL */
+/** assetURL.js isHttpURL */
 function isHttpURL(value: unknown): boolean {
   if (typeof value !== 'string' || !/^https?:\/\//.test(value)) return false;
   try {
@@ -44,12 +44,13 @@ function isHttpURL(value: unknown): boolean {
   }
 }
 
-/** assetURL.js:130 isBlueprintURL: what a blueprint's model, script or image may name */
+/** assetURL.js isBlueprintURL: what a blueprint's model, script or image may name */
 export function isBlueprintURL(value: unknown): boolean {
   return assetName(value) !== null || isHttpURL(value);
 }
 
-// chatPolicy.js:7, :13 cutText: at most `max` UTF-16 units, cut between grapheme clusters
+// chatPolicy.js cutText: at most `max` UTF-16 units, cut between grapheme clusters
+// (between code points where the first cluster alone is longer)
 const segmenter = typeof Intl?.Segmenter === 'function' ? new Intl.Segmenter() : null;
 function cutText(text: string, max: number): string {
   if (text.length <= max) return text;
@@ -65,20 +66,20 @@ function cutText(text: string, max: number): string {
   return text.slice(0, code >= 0xd800 && code <= 0xdbff ? max - 1 : max);
 }
 
-// blueprintPolicy.js:7-12
+// blueprintPolicy.js
 const TEXT_LIMITS: Record<string, number> = { name: 256, desc: 4096, author: 256, url: 2048, model: 2048, script: 2048 };
 const FLAGS = new Set(['preload', 'public', 'locked', 'frozen', 'unique', 'scene', 'disabled']);
 const FIELDS = new Set(['id', 'version', ...Object.keys(TEXT_LIMITS), ...FLAGS, 'image', 'props']);
 const NULLABLE = new Set([...Object.keys(TEXT_LIMITS), 'image', 'props']);
 const REFERENCES = new Set(['model', 'script']);
-// blueprintPolicy.js:23 (the limits of walk)
+// blueprintPolicy.js (the limits of walk)
 const JSON_MAX_ITEMS = 8192;
 const JSON_MAX_DEPTH = 16;
 
 class Refused extends Error {}
 
 /**
- * blueprintPolicy.js:22 walk: a copy of plain JSON values, every value and every object key one
+ * blueprintPolicy.js walk: a copy of plain JSON values, every value and every object key one
  * item (at most 8,192 in all for a blueprint), nested at most 16 deep (`image` or `props` itself at
  * 1); undefined dropped from objects, null in arrays.
  */
@@ -107,12 +108,12 @@ function walk(value: unknown, depth: number, state: { items: number }): Json {
 }
 
 /**
- * blueprintPolicy.js:46 sanitize (an add, :98 sanitizeBlueprintAdd): the blueprint the server
- * stores, or why it refuses the add. Unknown fields and undefined values go (:56, :63); `id` is a
- * string of 1 to 64 characters (:67), `version` a whole number of 0 or more (:70), the flags
- * booleans (:73); `image` and `props` null or a plain object of plain JSON within walk's limits
- * (:76), an image's `url` an asset or http(s) URL (:79); the text fields null or text, cut to their
- * limits (:84), `model` and `script` an asset or http(s) URL (:88); `id` and `version` present (:91).
+ * blueprintPolicy.js sanitize (an add: sanitizeBlueprintAdd): the blueprint the server
+ * stores, or why it refuses the add. Unknown fields and undefined values go; `id` is a
+ * string of 1 to 64 characters, `version` a safe whole number of 0 or more, the flags
+ * booleans; `image` and `props` null or a plain object of plain JSON within walk's limits,
+ * an image's `url` null, an asset or an http(s) URL; the text fields null or text, cut to their
+ * limits, `model` and `script` an asset or http(s) URL; `id` and `version` present.
  */
 export function sanitizeBlueprintAdd(data: unknown): Sanitized<Record<string, unknown>> {
   const refuse = (problem: string): Sanitized<Record<string, unknown>> => ({ ok: false, problem: `the world would refuse the blueprint: ${problem}` });
@@ -156,7 +157,7 @@ export function sanitizeBlueprintAdd(data: unknown): Sanitized<Record<string, un
   return { ok: true, value };
 }
 
-// entityModifyPolicy.js:6-10, :290
+// entityModifyPolicy.js
 const TRANSFORM_LIMIT = 1e6;
 const QUATERNION_NORM_TOLERANCE = 0.1;
 const STATE_MAX_BYTES = 8 * 1024;
@@ -165,7 +166,7 @@ const STATE_MAX_ITEMS = 1024;
 const ENTITY_ID = /^[A-Za-z0-9_-]{1,64}$/;
 const encoder = new TextEncoder();
 
-/** entityModifyPolicy.js:31 boundedArray */
+/** entityModifyPolicy.js boundedArray */
 function boundedArray(value: unknown, length: number, limit: number): number[] | null {
   if (!Array.isArray(value) || value.length !== length) return null;
   const result: number[] = [];
@@ -177,7 +178,7 @@ function boundedArray(value: unknown, length: number, limit: number): number[] |
   return result;
 }
 
-/** entityModifyPolicy.js:42 unitQuaternion */
+/** entityModifyPolicy.js unitQuaternion */
 function unitQuaternion(value: unknown): number[] | null {
   const q = boundedArray(value, 4, Infinity);
   if (!q) return null;
@@ -186,7 +187,7 @@ function unitQuaternion(value: unknown): number[] | null {
   return q.map((v) => v / n);
 }
 
-/** entityModifyPolicy.js:50 appScale */
+/** entityModifyPolicy.js appScale */
 function appScale(value: unknown): number[] | null {
   if (!Array.isArray(value) || value.length !== 3) return null;
   const result: number[] = [];
@@ -200,7 +201,7 @@ function appScale(value: unknown): number[] | null {
   return result;
 }
 
-/** entityModifyPolicy.js:112 isJsonTree */
+/** entityModifyPolicy.js isJsonTree */
 function isJsonTree(value: unknown, depth: number, state: { items: number; chars: number }): boolean {
   if (value === null) return true;
   switch (typeof value) {
@@ -235,7 +236,7 @@ function isJsonTree(value: unknown, depth: number, state: { items: number; chars
   return true;
 }
 
-/** entityModifyPolicy.js:149 isBoundedJsonObject */
+/** entityModifyPolicy.js isBoundedJsonObject */
 function isBoundedJsonObject(value: unknown): boolean {
   if (!isPlainObject(value)) return false;
   if (!isJsonTree(value, 0, { items: 0, chars: 0 })) return false;
@@ -247,12 +248,12 @@ function isBoundedJsonObject(value: unknown): boolean {
 }
 
 /**
- * entityModifyPolicy.js:294 sanitizeEntityAdd: the app the server stores, or why it refuses the
- * add. An app (:296) with a fresh id of 1 to 64 letters, digits, `_` or `-` (:299), an existing
- * blueprint (:300), a position within ±1e6, a quaternion of length 1 (±0.1, normalised) and a scale
- * no 32-bit float makes zero or infinite (:301-304); a mover or uploader that is not the sender
+ * entityModifyPolicy.js sanitizeEntityAdd: the app the server stores, or why it refuses the
+ * add. An app with a fresh id of 1 to 64 letters, digits, `_` or `-`, an existing
+ * blueprint, a position within ±1e6, a quaternion of length 1 (±0.1, normalised) and a scale
+ * no 32-bit float makes zero or infinite; a mover or uploader that is not the sender
  * becomes null, `pinned` true only when it is true, and a state that is not a small JSON object
- * becomes {} (:305-319).
+ * becomes {}.
  */
 export function sanitizeEntityAdd(
   data: unknown,

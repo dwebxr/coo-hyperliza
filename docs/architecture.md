@@ -103,7 +103,7 @@ src/
 ├── elevenlabs-speech.ts        # ElevenLabs speech-to-text / text-to-speech models
 ├── llm-provider.ts             # Model plugin selection (Claude only)
 └── index.ts                    # Main entry point & character config
-.github/workflows/ci.yml        # Tests, type check and build of every pull request
-scripts/                        # build-assets.mjs, smoke-boot.mjs, smoke-chromium.mjs, tip-wallet.mjs, postinstall.cjs
+.github/workflows/ci.yml        # Tests, type check, build and world protocol check of every pull request
+scripts/                        # build-assets.mjs, world-contract.mjs, smoke-boot.mjs, smoke-chromium.mjs, tip-wallet.mjs, postinstall.cjs
 stubs/unused-elizaos-plugin/    # Stands in for plugins @elizaos/cli lists but never loads
 ```

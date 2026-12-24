@@ -1,4 +1,4 @@
-# Tests, type check and build of every pull request, and of main after a merge. It needs no secret
+# Tests, type check, build and world protocol check of every pull request, and of main after a merge. It needs no secret
 # and may only read the repository. The two smokes (docs/development.md) are not part of it.
 name: CI
 
@@ -47,3 +47,11 @@ jobs:
       - name: Build
         if: ${{ !cancelled() && steps.install.outcome == 'success' }}
         run: bun run build
+      - name: Protocol of coo-world, at the commit the contract file names
+        if: ${{ !cancelled() && steps.install.outcome == 'success' }}
+        run: |
+          commit=$(node -p "require('./src/plugin-hyperfy/test-support/coo-world-contract.json').commit")
+          git clone -q --filter=blob:none --no-checkout --single-branch --branch main https://github.com/dwebxr/coo-world.git "$RUNNER_TEMP/coo-world"
+          git -C "$RUNNER_TEMP/coo-world" merge-base --is-ancestor "$commit" origin/main || { echo "The commit of the contract file is not in coo-world's main"; exit 1; }
+          git -C "$RUNNER_TEMP/coo-world" checkout -q --detach "$commit"
+          bun run world-contract --world "$RUNNER_TEMP/coo-world"

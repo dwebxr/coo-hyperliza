@@ -13,7 +13,8 @@ import { PacketOverLimit, PacketRefused, decodeServerFrame } from './packet-deco
  *
  * The world kicks clients whose socket URL lacks `v=<PROTOCOL_VERSION>` ('outdated'), silently
  * drops client packets that are not plain msgpack, and numbers packets by their position in
- * PACKET_NAMES. When the world changes any of these, update this file to match.
+ * PACKET_NAMES. When the world changes any of these, update this file to match: lib/world-contract.test.ts
+ * compares it with coo-world at a fixed commit (docs/development.md).
  */
 
 export const PROTOCOL_VERSION = 2;
@@ -78,6 +79,60 @@ export const PACKET_NAMES = [
   // world relays of one arrives as chatAdded of kind 'app'
   'appChat',
 ] as const;
+
+export type PacketName = (typeof PACKET_NAMES)[number];
+
+/**
+ * What the agent does with each packet when the world sends it. 'handle': the engine, or a module
+ * here, has a handler for it; 'ignore': the server sends it, or code it shares with the
+ * client names it, and the agent has no use for it;
+ * 'client-only': only clients send it. Every packet has to be here (the type), a packet coo-world's
+ * server sends must be one of the first two, and what is declared handled is what has a handler
+ * (lib/world-contract.test.ts).
+ */
+export const SERVER_PACKETS: Record<PacketName, 'handle' | 'ignore' | 'client-only'> = {
+  snapshot: 'handle',
+  command: 'ignore', // named only where client and server share code: the server sends none
+  chatAdded: 'handle',
+  chatCleared: 'handle',
+  blueprintAdded: 'handle',
+  blueprintModified: 'handle',
+  entityAdded: 'handle',
+  entityModified: 'handle',
+  entityEvent: 'handle',
+  entityRemoved: 'handle',
+  playerTeleport: 'handle',
+  playerPush: 'handle',
+  playerSessionAvatar: 'handle',
+  liveKitLevel: 'handle',
+  mute: 'handle',
+  settingsModified: 'handle',
+  spawnModified: 'client-only',
+  modifyRank: 'client-only',
+  kick: 'handle',
+  ai: 'client-only',
+  ping: 'client-only',
+  pong: 'handle',
+  requestBuilderByToken: 'client-only',
+  revokeBuilderByToken: 'client-only',
+  requestBuilderNonce: 'client-only',
+  builderNonce: 'ignore', // signing in with a Solana wallet: the agent never asks
+  walletStatus: 'ignore', // the same
+  tokenBalanceRequest: 'client-only',
+  tokenBalance: 'ignore', // the answer to tokenBalanceRequest: never asked
+  requestBuilderRecheck: 'client-only',
+  requestEvmNonce: 'client-only',
+  evmNonce: 'handle',
+  requestEvmVerify: 'client-only',
+  evmWalletStatus: 'handle',
+  revokeEvmWallet: 'client-only',
+  setEvmTipReceive: 'client-only',
+  requestEvmTipIntent: 'client-only',
+  evmTipIntent: 'ignore', // the answer to requestEvmTipIntent: the agent receives tips and sends none
+  evmTip: 'client-only',
+  evmTipStatus: 'ignore', // how a tip the agent sent stands: it sends none
+  appChat: 'ignore', // as command: what the world relays of one arrives as chatAdded of kind 'app'
+};
 
 // What the world sends is read by lib/packet-decode.ts (msgpackr's format, under limits).
 // What the world accepts from clients: plain msgpack, no extension types
