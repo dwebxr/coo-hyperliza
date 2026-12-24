@@ -1048,7 +1048,7 @@ describe('VoiceManager voice input', () => {
   it('hears nobody from the first moment of an utterance it plays to the last, and everybody again after it', async () => {
     const utils = await import('../utils');
     vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => Buffer.from(text));
-    const { manager, say, world, requests, heard } = listening();
+    const { manager, say, world, state, requests, heard } = listening();
     let finish!: () => void;
     world.livekit.publishAudioStream.mockImplementation(() => new Promise((resolve) => (finish = () => resolve(PLAYED))));
     say('p1', loud(200));
@@ -1059,6 +1059,13 @@ describe('VoiceManager voice input', () => {
     // What p1 had begun to say is dropped with it
     say('p1', loud(300));
     say('p2', loud(300));
+    expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
+    // Nor is anybody heard later on, up to its end
+    for (let second = 0; second < 60; second++) {
+      await vi.advanceTimersByTimeAsync(1000);
+      say('p2', loud(300));
+      expect(state().held).toBe(0);
+    }
     finish();
     await expect(speaking).resolves.toBe('all');
     expect(world.entities.player.setSpeaking.mock.calls).toEqual([[true], [false]]);
@@ -1070,15 +1077,40 @@ describe('VoiceManager voice input', () => {
     expect(heard.map(({ speaker }) => speaker)).toEqual(['p2']);
   });
 
+  it('says nothing of a used up speech-to-text budget, and counts nothing for it, while the agent itself is talking', async () => {
+    const utils = await import('../utils');
+    vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => Buffer.from(text));
+    const { manager, say, world, budget, sendMessage } = listening({ limits: { sttSecondsPerDay: 0 } });
+    const skipped = vi.spyOn(budget, 'recordSkip');
+    let finish!: () => void;
+    world.livekit.publishAudioStream.mockImplementation(() => new Promise((resolve) => (finish = () => resolve(PLAYED))));
+    const speaking = manager.speak('Hello everybody');
+    await vi.advanceTimersByTimeAsync(0);
+    say('p1', loud(300));
+    expect(skipped).not.toHaveBeenCalled();
+    expect(sendMessage).not.toHaveBeenCalled();
+    finish();
+    await speaking;
+    say('p1', loud(300));
+    expect(skipped).toHaveBeenCalledWith('stt');
+    expect(sendMessage).toHaveBeenCalledTimes(1);
+  });
+
   it('stop() while an utterance plays cuts it, ends the speaking state, and hears nothing said before or after', async () => {
     const utils = await import('../utils');
     vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => Buffer.from(text));
-    const { manager, say, world, speechToText } = listening();
+    const { manager, say, world, state, speechToText } = listening();
     let signal: AbortSignal | undefined;
+    let listenersAtCut: number | undefined;
     (world.livekit.publishAudioStream as any).mockImplementation((_buf: Buffer, opts: any) => {
       signal = opts.signal;
       opts.progress.frames = 10;
-      return new Promise((resolve) => opts.signal.addEventListener('abort', () => resolve({ played: 'partial', reason: 'stopped' })));
+      return new Promise((resolve) =>
+        opts.signal.addEventListener('abort', () => {
+          listenersAtCut = world.livekit.off.mock.calls.length;
+          resolve({ played: 'partial', reason: 'stopped' });
+        })
+      );
     });
     const speaking = manager.speak('A long answer');
     const waiting = manager.speak('And another one');
@@ -1086,7 +1118,10 @@ describe('VoiceManager voice input', () => {
     say('p1', loud(300));
     manager.stop();
     expect(signal!.aborted).toBe(true);
+    // It had stopped listening before it cut the utterance, and keeps nothing of a frame that still arrives
+    expect(listenersAtCut).toBe(1);
     say('p1', loud(300));
+    expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
     await expect(Promise.all([speaking, waiting])).resolves.toEqual(['partial', 'none']);
     expect(world.entities.player.setSpeaking).toHaveBeenLastCalledWith(false);
     await expect(manager.speak('After the end')).resolves.toBe('none');
@@ -1104,7 +1139,10 @@ describe('VoiceManager voice input', () => {
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     expect(speechToText).toHaveBeenCalledTimes(1);
     manager.stop();
-    const logged = (['info', 'warn', 'error'] as const).map((method) => vi.spyOn(logger, method));
+    const logged = [
+      ...(['debug', 'info', 'warn', 'error'] as const).map((method) => vi.spyOn(logger, method)),
+      ...(['debug', 'log', 'info', 'warn', 'error'] as const).map((method) => vi.spyOn(console, method).mockClear()),
+    ];
     answer('hello there');
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS * 2);
     expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
