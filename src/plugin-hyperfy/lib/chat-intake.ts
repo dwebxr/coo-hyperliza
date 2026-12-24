@@ -2,7 +2,7 @@
  * Chat as it comes off the network, made safe to keep and bounded before it costs anything.
  *
  * readChatMessage is the only way a message the world's server sends gets into the local chat
- * history: a new object with exactly the five fields below, or null (lib/world-chat.ts calls it for
+ * history: a new object with exactly the six fields below, or null (lib/world-chat.ts calls it for
  * every chatAdded packet and each of the last 50 elements of the snapshot's history; what app
  * scripts and the agent add locally is not read here).
  *
@@ -29,12 +29,18 @@ import { RateLimitedLog } from './rate-limited-log';
 import { SHOWN_NAME_MAX, oneLine, shownName } from './text';
 import { TurnCancelled } from './turn-context';
 
+/** Who produced a message, as coo-world's server says (src/core/extras/chatPolicy.js CHAT_KINDS): 'tip' is its announcement of a tip */
+export const CHAT_KINDS = ['player', 'app', 'system', 'tip'] as const;
+export type ChatKind = (typeof CHAT_KINDS)[number];
+
 export interface ChatMessage {
   id: string;
   body: string;
-  /** The sender's player id; null for a notice from the world itself. */
+  /** The sender's player id; null for a message no player sent (an app's line, a notice of the world). */
   fromId?: string | null;
   from?: string | null;
+  /** null when the world gave none, or one that is not in CHAT_KINDS */
+  kind?: ChatKind | null;
   createdAt?: string;
 }
 
@@ -42,6 +48,7 @@ export interface ChatMessage {
 export interface ReceivedChatMessage extends ChatMessage {
   fromId: string | null;
   from: string | null;
+  kind: ChatKind | null;
   createdAt: string;
 }
 
@@ -61,10 +68,11 @@ const isId = (value: unknown): value is string =>
  * not text. The body is
  * one line of at most CHAT_BODY_MAX_CODE_POINTS code points (control characters and line breaks
  * become spaces); the name is at most CHAT_NAME_MAX_CODE_POINTS code points with nothing invisible.
+ * A kind that is not one of CHAT_KINDS reads as none.
  */
 export function readChatMessage(raw: unknown, now: () => number = Date.now): ReceivedChatMessage | null {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const { id, body, fromId, from, createdAt } = raw as Record<string, unknown>;
+  const { id, body, fromId, from, kind, createdAt } = raw as Record<string, unknown>;
   if (!isId(id)) return null;
   if (typeof body !== 'string') return null;
   let sender: string | null = null;
@@ -80,6 +88,7 @@ export function readChatMessage(raw: unknown, now: () => number = Date.now): Rec
     body: text,
     fromId: sender,
     from: shownName(from, CHAT_NAME_MAX_CODE_POINTS) || null,
+    kind: CHAT_KINDS.find((known) => known === kind) ?? null,
     createdAt: typeof createdAt === 'string' && createdAt.length <= CHAT_ID_MAX_LENGTH ? createdAt : new Date(now()).toISOString(),
   };
 }
@@ -106,7 +115,7 @@ export const CHAT_SENDER_REFILL_MS = 4_000;
 // drops from whoever has the most waiting, never from someone with fewer. Sender-less notices,
 // together, as many as their burst (CHAT_NOTICE_BURST).
 export const CHAT_SENDER_WAITING_MAX = CHAT_SENDER_BURST;
-// Notices without a sender share one bucket: 10 at once, then one a second. coo-world announces at
+// Tip announcements (no other message without a sender is taken) share one bucket: 10 at once, then one a second. coo-world announces at
 // most 3 tips at once and then one every 3 s, plus a private notice per throttled tip.
 export const CHAT_NOTICE_BURST = 10;
 export const CHAT_NOTICE_REFILL_MS = 1_000;
@@ -119,6 +128,9 @@ export const CHAT_NEWCOMER_TOKENS = 1;
 // At most one line per kind of drop in this time; the line carries the count since the last one
 export const CHAT_DROP_LOG_INTERVAL_MS = 10_000;
 
+/** Whether a message can become a turn: a player sent it, or the world says it is a tip announcement. */
+export const isForTheAgent = (msg: Pick<ReceivedChatMessage, 'fromId' | 'kind'>): boolean => msg.fromId !== null || msg.kind === 'tip';
+
 /** One turn of the queue. */
 export interface ChatTurn {
   /** Fires when the turn outlives its slot, or the intake stops while it runs: the turn may no longer act. */
@@ -128,8 +140,11 @@ export interface ChatTurn {
 
 export type ChatHandler = (msg: ReceivedChatMessage, turn: ChatTurn) => Promise<void>;
 
-/** 'queue-full': the queue was full of other senders' single messages, so this one was turned away. */
-export type ChatAdmission = 'queued' | 'duplicate' | 'rate-limited' | 'queue-full' | 'stopped';
+/**
+ * 'queue-full': the queue was full of other senders' single messages, so this one was turned away.
+ * 'not-for-the-agent': no player sent it and it is not a tip announcement.
+ */
+export type ChatAdmission = 'queued' | 'not-for-the-agent' | 'duplicate' | 'rate-limited' | 'queue-full' | 'stopped';
 type DropKind = 'rate-limited' | 'sender-waiting' | 'queue-full' | 'stale';
 
 export interface ChatIntakeOptions {
@@ -162,6 +177,8 @@ export interface ChatIntakeStats {
   senderWaiting: number;
   queueFull: number;
   stale: number;
+  /** Turned away as neither a player's message nor a tip announcement */
+  notForAgent: number;
 }
 
 interface Bucket {
@@ -202,7 +219,7 @@ export class ChatIntake {
   readonly #waiting = new Map<string, number>();
   #draining: Promise<void> | null = null;
   #stopped = false;
-  readonly #stats: ChatIntakeStats = { queued: 0, handled: 0, duplicate: 0, rateLimited: 0, senderWaiting: 0, queueFull: 0, stale: 0 };
+  readonly #stats: ChatIntakeStats = { queued: 0, handled: 0, duplicate: 0, rateLimited: 0, senderWaiting: 0, queueFull: 0, stale: 0, notForAgent: 0 };
   readonly #reports: Record<DropKind, RateLimitedLog>;
 
   constructor({ handle, admitted, discarded, signal, now = Date.now, log = (line) => console.warn(line) }: ChatIntakeOptions) {
@@ -223,9 +240,16 @@ export class ChatIntake {
    * One live message from the network (as readChatMessage returned it), in arrival order. With
    * `handle`, that handles its turn instead of the intake's own handler: a voice transcript, which
    * waits, is dropped and gets its slot by the same rules as a chat message of its speaker.
+   * A message without a sender is taken only when the world says it is a tip announcement (kind
+   * 'tip'); any other (an app's line, a system notice, one without a kind) is turned away before
+   * it uses the announcements' shared allowance, a place in the queue or the memory of ids.
    */
   accept(msg: ReceivedChatMessage, handle?: ChatHandler): ChatAdmission {
     if (this.#stopped) return 'stopped';
+    if (!isForTheAgent(msg)) {
+      this.#stats.notForAgent++;
+      return 'not-for-the-agent';
+    }
     if (this.#seen.has(msg.id)) {
       this.#remember(msg.id);
       this.#stats.duplicate++;

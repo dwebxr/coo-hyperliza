@@ -4,8 +4,8 @@
  * in world.chat — app scripts calling world.chat(msg, broadcast), the agent's own posts, the
  * engine's local notices such as "You have been disconnected." — is shown in the local chat
  * history but is not a turn, whatever its fromId says. Snapshot history counts as already seen,
- * so nothing from before the connection is replayed: its objects are never live, and its ids go to
- * onHistory listeners (the intake treats a live message with one of them as a duplicate).
+ * so nothing from before the connection is replayed: its objects are never live, and the ids of what
+ * could have been a turn go to onHistory listeners (the intake treats a live message with one of them as a duplicate).
  *
  * What the server sends is read by readChatMessage (lib/chat-intake.ts) before it is kept: a
  * chatAdded packet or a history element that is not a chat message is dropped, and what is kept is
@@ -20,7 +20,7 @@
  * world.chat.msgs, but code with the raw world object could call network.onChatAdded itself.
  */
 
-import { type ChatMessage, type ReceivedChatMessage, readChatMessage } from './chat-intake';
+import { type ChatMessage, type ReceivedChatMessage, isForTheAgent, readChatMessage } from './chat-intake';
 import { RateLimitedLog } from './rate-limited-log';
 
 export type { ChatMessage };
@@ -50,7 +50,7 @@ export class WorldChat {
   readonly #history = new WeakSet<object>();
   readonly #liveListeners = new Set<(msg: ReceivedChatMessage) => void>();
   readonly #historyListeners = new Set<(ids: readonly string[]) => void>();
-  /** The ids of the last snapshot's history (at most MAX_MSGS) */
+  /** The ids of the last snapshot's history that could have been turns (at most MAX_MSGS) */
   #historyIds: readonly string[] = [];
   #malformed = 0;
   readonly #malformedLog = new RateLimitedLog(
@@ -103,7 +103,7 @@ export class WorldChat {
         chat.#history.add(msg);
         history.push(msg);
       }
-      chat.#historyIds = history.map((msg) => msg.id);
+      chat.#historyIds = history.filter(isForTheAgent).map((msg) => msg.id);
       for (const listener of chat.#historyListeners) {
         try {
           listener(chat.#historyIds);
@@ -133,7 +133,8 @@ export class WorldChat {
   }
 
   /**
-   * Calls `listener` with the ids of the snapshot's chat history: at once with the last snapshot's
+   * Calls `listener` with the ids of the snapshot's chat history, of the messages that could have
+   * been turns (isForTheAgent): at once with the last snapshot's
    * (when it had any), then with every later one. Returns the unsubscribe.
    */
   onHistory(listener: (ids: readonly string[]) => void): () => void {

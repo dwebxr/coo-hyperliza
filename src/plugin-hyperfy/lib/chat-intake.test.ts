@@ -23,10 +23,10 @@ const LONE_SURROGATE = /[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[
 const at = () => 1_700_000_000_000;
 
 describe('readChatMessage', () => {
-  it('returns a new object with exactly the five chat fields', () => {
-    const raw = { id: 'm1', body: 'hello', fromId: 'p1', from: 'Alice', createdAt: '2026-01-01T00:00:00.000Z', extra: { big: 'x'.repeat(1000) } };
+  it('returns a new object with exactly the six chat fields', () => {
+    const raw = { id: 'm1', body: 'hello', fromId: 'p1', from: 'Alice', kind: 'player', createdAt: '2026-01-01T00:00:00.000Z', extra: { big: 'x'.repeat(1000) } };
     const msg = readChatMessage(raw, at);
-    expect(msg).toEqual({ id: 'm1', body: 'hello', fromId: 'p1', from: 'Alice', createdAt: '2026-01-01T00:00:00.000Z' });
+    expect(msg).toEqual({ id: 'm1', body: 'hello', fromId: 'p1', from: 'Alice', kind: 'player', createdAt: '2026-01-01T00:00:00.000Z' });
     expect(msg).not.toBe(raw);
   });
 
@@ -36,10 +36,22 @@ describe('readChatMessage', () => {
       body: 'Alice tipped Coo 1 JPYC',
       fromId: null,
       from: null,
+      kind: null,
       createdAt: new Date(at()).toISOString(),
     });
     expect(readChatMessage({ id: 'n1', body: 'x', createdAt: 12345 }, at)?.createdAt).toBe(new Date(at()).toISOString());
     expect(readChatMessage({ id: 'n1', body: 'x', createdAt: '9'.repeat(65) }, at)?.createdAt).toBe(new Date(at()).toISOString());
+  });
+
+  it.each(['player', 'app', 'system', 'tip'])("keeps the world's kind '%s', also when the message is read again", (kind) => {
+    const msg = readChatMessage({ id: 'm1', body: 'x', kind }, at)!;
+    expect(msg.kind).toBe(kind);
+    // Read once as it is queued and once as the engine hands it over
+    expect(readChatMessage(msg, at)).toEqual(msg);
+  });
+
+  it.each([[undefined], [null], ['TIP'], [' tip'], [''], ['toString'], [3], [['tip']], [{ toString: () => 'tip' }]])('keeps a message of the unknown kind %j without a kind', (kind) => {
+    expect(readChatMessage({ id: 'm1', body: 'x', kind }, at)).toMatchObject({ id: 'm1', kind: null });
   });
 
   it.each([
@@ -87,7 +99,14 @@ describe('readChatMessage', () => {
   });
 });
 
-const message = (id: string, fromId: string | null = `p-${id}`): ReceivedChatMessage => ({ id, body: id, fromId, from: fromId, createdAt: '' });
+const message = (id: string, fromId: string | null = `p-${id}`, kind: ReceivedChatMessage['kind'] = fromId === null ? 'tip' : 'player'): ReceivedChatMessage => ({
+  id,
+  body: id,
+  fromId,
+  from: fromId,
+  kind,
+  createdAt: '',
+});
 
 function intake() {
   const clock = { now: 0 };
@@ -125,6 +144,32 @@ function intake() {
 }
 
 describe('ChatIntake', () => {
+  it('turns away a message without a sender that is not a tip announcement before it uses anything that is shared', async () => {
+    const { chat, handled, lines } = intake();
+    expect(chat.accept(message('first', 'p1'))).toBe('queued');
+    for (const kind of ['app', 'system', 'player', null] as const) {
+      for (let i = 0; i < CHAT_SEEN_IDS; i++) expect(chat.accept(message(`${kind}-${i}`, null, kind))).toBe('not-for-the-agent');
+    }
+    // Neither the allowance of announcements, nor a place in the queue, nor the memory of ids (an
+    // id seen before them all is still known, theirs are not)
+    expect(chat.waiting).toBe(1);
+    expect(chat.accept(message('first', 'p1'))).toBe('duplicate');
+    expect(chat.accept(message('null-1023', null))).toBe('queued');
+    const results = Array.from({ length: CHAT_NOTICE_BURST }, (_, i) => chat.accept(message(`t${i}`, null)));
+    expect(results).toEqual([...Array(CHAT_NOTICE_BURST - 1).fill('queued'), 'rate-limited']);
+    await chat.idle();
+    expect(handled).toEqual(['first', 'null-1023', ...Array.from({ length: CHAT_NOTICE_BURST - 1 }, (_, i) => `t${i}`)]);
+    expect(chat.stats()).toMatchObject({ queued: CHAT_NOTICE_BURST + 1, duplicate: 1, rateLimited: 1, notForAgent: 4 * CHAT_SEEN_IDS });
+    expect(lines).toEqual(['[Chat] Dropped 1 message from senders over their rate limit']);
+  });
+
+  it.each(['player', 'app', 'system', 'tip', null] as const)('takes a message that has a sender, of kind %s', async (kind) => {
+    const { chat, handled } = intake();
+    expect(chat.accept(message('a', 'p1', kind))).toBe('queued');
+    await chat.idle();
+    expect(handled).toEqual(['a']);
+  });
+
   it('handles messages one at a time in the order they were accepted, whatever their createdAt says', async () => {
     let active = 0;
     let most = 0;

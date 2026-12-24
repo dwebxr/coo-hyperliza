@@ -1,8 +1,9 @@
 /**
- * coo-world announces a tip it has confirmed as a chat message without a sender (fromId null):
+ * coo-world announces a tip it has confirmed as a chat message of kind 'tip' without a sender
+ * (fromId null); only a message of that kind is read here (managers/message-manager.ts):
  * "Alice tipped Coo 100 JPYC" to everyone, or, when announcements are throttled,
  * "(only you) Alice tipped you 100 JPYC" to the recipient only.
- * (src/core/systems/ServerNetwork.js tipConfirmed / announceTip)
+ * (src/server/network/tips.js tipConfirmed / announceTip)
  *
  * An announcement is all the agent has: it checks nothing on chain. What is read from one is what
  * the world announced, not a payment the agent verified. Both forms name the recipient only by
@@ -35,7 +36,7 @@ const PRIVATE_RECIPIENT = 'you';
 const PRIVATE_NOTICE = new RegExp(`^\\(only you\\) (.+) tipped you ${AMOUNT_AND_TOKEN}$`);
 
 /**
- * A name as coo-world writes it into a tip announcement (ServerNetwork.js tipConfirmed, shown()):
+ * A name as coo-world writes it into a tip announcement (src/server/network/tips.js tipConfirmed, shown()):
  * control, format and line/paragraph separator characters become spaces, whitespace runs one
  * space, trimmed, the first 32 code points, 'Anonymous' when nothing is left.
  */

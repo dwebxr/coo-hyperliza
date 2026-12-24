@@ -110,7 +110,7 @@ class FakeWebSocket {
 describe('world protocol table', () => {
   it("numbers packets as the world does: coo-world's table, every position, and the engine's own names in the same order", () => {
     expect(PROTOCOL_VERSION).toBe(2);
-    // coo-world src/core/packets.js as of 2d6cba2, in order: a packet's id is its position
+    // coo-world src/core/packets.js as of 9e0bf78, in order: a packet's id is its position
     // prettier-ignore
     expect(PACKET_NAMES).toEqual([
       'snapshot', 'command', 'chatAdded', 'chatCleared', 'blueprintAdded', 'blueprintModified', 'entityAdded', 'entityModified',
@@ -118,6 +118,7 @@ describe('world protocol table', () => {
       'spawnModified', 'modifyRank', 'kick', 'ai', 'ping', 'pong', 'requestBuilderByToken', 'revokeBuilderByToken',
       'requestBuilderNonce', 'builderNonce', 'walletStatus', 'tokenBalanceRequest', 'tokenBalance', 'requestBuilderRecheck', 'requestEvmNonce', 'evmNonce',
       'requestEvmVerify', 'evmWalletStatus', 'revokeEvmWallet', 'setEvmTipReceive', 'requestEvmTipIntent', 'evmTipIntent', 'evmTip', 'evmTipStatus',
+      'appChat',
     ]);
     // The bundled engine's table (its packets.js): each of its names is in the world's, in the same order
     // prettier-ignore
@@ -577,13 +578,32 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
       for (const [method, msg] of network.queue) {
         expect(method).toBe('onChatAdded');
         expect(Array.from(msg.body)).toHaveLength(500);
-        expect(Object.keys(msg).sort()).toEqual(['body', 'createdAt', 'from', 'fromId', 'id']);
+        expect(Object.keys(msg).sort()).toEqual(['body', 'createdAt', 'from', 'fromId', 'id', 'kind']);
       }
       // One that is not a chat message does not wait at all
       vi.spyOn(console, 'warn').mockImplementation(() => {});
       send(serverPackr.pack([2, { id: 7, body: 'x'.repeat(1024 * 1024) }]));
       expect(network.queue).toHaveLength(frames);
     });
+  });
+
+  it("hands the engine a chat message with the world's kind: tip announcements, a relayed app line, a player's message", () => {
+    network.onChatAdded = vi.fn();
+    adaptToWorldProtocol(network, () => TOKEN);
+    network.init({ wsUrl: 'wss://world.test/ws' });
+    const createdAt = '2026-12-24T00:00:00.000Z';
+    // A public announcement (no sender fields), the recipient's own (null ones), an app's line, a player's
+    const packets = [
+      { id: 't1', kind: 'tip', body: 'Alice tipped Coo 1 JPYC', createdAt },
+      { id: 't2', kind: 'tip', from: null, fromId: null, body: '(only you) Alice tipped you 1 JPYC', createdAt },
+      { id: 'a1', kind: 'app', app: 'Sign', from: null, fromId: null, body: 'open', via: { id: 'p1', name: 'Alice' }, createdAt },
+      { id: 'c1', kind: 'player', from: 'Alice', fromId: 'p1', body: 'hi', createdAt },
+    ];
+    for (const packet of packets) socket().dispatch('message', { data: serverPackr.pack([2, packet]) });
+    network.flush();
+    expect(network.onChatAdded.mock.calls.map(([msg]: [unknown]) => msg)).toEqual(
+      packets.map(({ id, kind, body, from = null, fromId = null }) => ({ id, kind, body, from, fromId, createdAt }))
+    );
   });
 
   it('drops a frame above 8 MB before decoding it, and frames that are not binary, with one line for the burst', () => {
