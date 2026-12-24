@@ -1,0 +1,964 @@
+{
+  "source": "https://github.com/dwebxr/coo-world",
+  "commit": "9e0bf78710161e002299f58c774c417e4652e906",
+  "protocolVersion": 2,
+  "packetNames": [
+    "snapshot",
+    "command",
+    "chatAdded",
+    "chatCleared",
+    "blueprintAdded",
+    "blueprintModified",
+    "entityAdded",
+    "entityModified",
+    "entityEvent",
+    "entityRemoved",
+    "playerTeleport",
+    "playerPush",
+    "playerSessionAvatar",
+    "liveKitLevel",
+    "mute",
+    "settingsModified",
+    "spawnModified",
+    "modifyRank",
+    "kick",
+    "ai",
+    "ping",
+    "pong",
+    "requestBuilderByToken",
+    "revokeBuilderByToken",
+    "requestBuilderNonce",
+    "builderNonce",
+    "walletStatus",
+    "tokenBalanceRequest",
+    "tokenBalance",
+    "requestBuilderRecheck",
+    "requestEvmNonce",
+    "evmNonce",
+    "requestEvmVerify",
+    "evmWalletStatus",
+    "revokeEvmWallet",
+    "setEvmTipReceive",
+    "requestEvmTipIntent",
+    "evmTipIntent",
+    "evmTip",
+    "evmTipStatus",
+    "appChat"
+  ],
+  "serverPackets": [
+    "snapshot",
+    "command",
+    "chatAdded",
+    "chatCleared",
+    "blueprintAdded",
+    "blueprintModified",
+    "entityAdded",
+    "entityModified",
+    "entityEvent",
+    "entityRemoved",
+    "playerTeleport",
+    "playerPush",
+    "liveKitLevel",
+    "mute",
+    "settingsModified",
+    "kick",
+    "pong",
+    "builderNonce",
+    "walletStatus",
+    "tokenBalance",
+    "evmNonce",
+    "evmWalletStatus",
+    "evmTipIntent",
+    "evmTipStatus",
+    "appChat"
+  ],
+  "inbound": {
+    "bytes": {
+      "tokenBalanceRequest": 64,
+      "requestBuilderRecheck": 16,
+      "requestEvmNonce": 128,
+      "requestEvmVerify": 8704,
+      "revokeEvmWallet": 16,
+      "setEvmTipReceive": 32,
+      "requestEvmTipIntent": 192,
+      "evmTip": 160,
+      "entityEvent": 65536,
+      "blueprintAdded": 65536,
+      "blueprintModified": 65536,
+      "ai": 65536
+    },
+    "defaultBytes": 32768,
+    "nodes": {
+      "entityEvent": 8192,
+      "blueprintAdded": 8192,
+      "blueprintModified": 8192,
+      "ai": 1024
+    },
+    "defaultNodes": 4096,
+    "nestedLists": 30
+  },
+  "chat": {
+    "kinds": [
+      "player",
+      "app",
+      "system",
+      "tip"
+    ],
+    "bodyLength": 500,
+    "idLength": 64
+  },
+  "blueprints": {
+    "only an id and a version": {
+      "id": "bp1",
+      "version": 0
+    },
+    "an id of 64 characters": {
+      "id": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+      "version": 0
+    },
+    "an id of 65 characters": null,
+    "an empty id": null,
+    "a number as id": null,
+    "version 1.5": null,
+    "version -1": null,
+    "version 2^53": null,
+    "id null": null,
+    "version null": null,
+    "name null": {
+      "id": "bp1",
+      "name": null,
+      "version": 0
+    },
+    "desc null": {
+      "desc": null,
+      "id": "bp1",
+      "version": 0
+    },
+    "author null": {
+      "author": null,
+      "id": "bp1",
+      "version": 0
+    },
+    "url null": {
+      "id": "bp1",
+      "url": null,
+      "version": 0
+    },
+    "model null": {
+      "id": "bp1",
+      "model": null,
+      "version": 0
+    },
+    "script null": {
+      "id": "bp1",
+      "script": null,
+      "version": 0
+    },
+    "preload null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "public null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "locked null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "frozen null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "unique null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "scene null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "disabled null": {
+      "id": "bp1",
+      "version": 0
+    },
+    "image null": {
+      "id": "bp1",
+      "image": null,
+      "version": 0
+    },
+    "props null": {
+      "id": "bp1",
+      "props": null,
+      "version": 0
+    },
+    "id undefined": null,
+    "version undefined": null,
+    "name undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "desc undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "author undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "url undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "model undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "script undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "preload undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "public undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "locked undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "frozen undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "unique undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "scene undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "disabled undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "image undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "props undefined": {
+      "id": "bp1",
+      "version": 0
+    },
+    "preload true": {
+      "id": "bp1",
+      "preload": true,
+      "version": 0
+    },
+    "preload 1": null,
+    "public true": {
+      "id": "bp1",
+      "public": true,
+      "version": 0
+    },
+    "public 1": null,
+    "locked true": {
+      "id": "bp1",
+      "locked": true,
+      "version": 0
+    },
+    "locked 1": null,
+    "frozen true": {
+      "frozen": true,
+      "id": "bp1",
+      "version": 0
+    },
+    "frozen 1": null,
+    "unique true": {
+      "id": "bp1",
+      "unique": true,
+      "version": 0
+    },
+    "unique 1": null,
+    "scene true": {
+      "id": "bp1",
+      "scene": true,
+      "version": 0
+    },
+    "scene 1": null,
+    "disabled true": {
+      "disabled": true,
+      "id": "bp1",
+      "version": 0
+    },
+    "disabled 1": null,
+    "a long name": {
+      "characters": 290,
+      "sha256": "e310ba03b33e1a2c33b1363c8f0c24fc226b4a0b1c6401e0c0f05b9fb9a204e1"
+    },
+    "name 5": null,
+    "a long desc": {
+      "characters": 4130,
+      "sha256": "259dbd669d95b5196f133683de4f967c36865f13b8c73d1c33d32dbbc34f1cf8"
+    },
+    "desc 5": null,
+    "a long author": {
+      "characters": 292,
+      "sha256": "b7f207c3d615c20fd18e48e897bfa65ccc11c7176d171ce540e80a4261635200"
+    },
+    "author 5": null,
+    "a long url": {
+      "characters": 2081,
+      "sha256": "6e5d84aabe7921e42971d42c011f4badf95953930bdbb8f3297f0413ed2becb1"
+    },
+    "url 5": null,
+    "a long model": {
+      "characters": 2083,
+      "sha256": "5a64b5ffbd4fbae21260fa7bd32076ea9fe44d3c444e9e61af190139a8205b84"
+    },
+    "a long script": {
+      "characters": 2084,
+      "sha256": "e5caba52f32d25199c83970021ed15d9b6571fcc15bbbe72dabf691cfbf5668e"
+    },
+    "an emoji across the end of the name": {
+      "characters": 289,
+      "sha256": "81c951cd4545f03002fe3413053b8efd2d23327fdbf8264f16c84cfa31b73ca4"
+    },
+    "a surrogate pair at the end of the name": {
+      "characters": 290,
+      "sha256": "51089a90ad0ddc458d592ed1ffa3138e0935a37e0008bd1a06ab41216fe8273d"
+    },
+    "a letter with more marks than a name holds": {
+      "characters": 290,
+      "sha256": "6d5b4259d8f80755bdf174cbcc8c3508ea457386a351b633cb6f5aa8e19ed523"
+    },
+    "fields it does not know": {
+      "id": "bp1",
+      "version": 0
+    },
+    "props as an array": null,
+    "props of every JSON type": {
+      "id": "bp1",
+      "props": {
+        "b": false,
+        "list": [
+          1,
+          null,
+          {
+            "deep": []
+          }
+        ],
+        "n": 1.5,
+        "t": "x",
+        "z": null
+      },
+      "version": 0
+    },
+    "props 16 levels deep": {
+      "id": "bp1",
+      "props": {
+        "a": {
+          "a": {
+            "a": {
+              "a": {
+                "a": {
+                  "a": {
+                    "a": {
+                      "a": {
+                        "a": {
+                          "a": {
+                            "a": {
+                              "a": {
+                                "a": {
+                                  "a": {
+                                    "a": null
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "version": 0
+    },
+    "props 17 levels deep": null,
+    "props of 8192 values and keys": {
+      "characters": 16421,
+      "sha256": "acf723e4ce9063f0284d7ba743be829cdce3dcb060199ce1c448ddf480054083"
+    },
+    "props of 8193 values and keys": null,
+    "image and props of 8193 values and keys together": null,
+    "props with a date": null,
+    "props with NaN": null,
+    "props with a symbol key": null,
+    "an image as text": null,
+    "an image without a url": {
+      "id": "bp1",
+      "image": {
+        "name": "a"
+      },
+      "version": 0
+    },
+    "an image url that is a path": null,
+    "an image in the store": {
+      "id": "bp1",
+      "image": {
+        "name": "a",
+        "url": "asset://a.png"
+      },
+      "version": 0
+    },
+    "an array": null,
+    "no version": null,
+    "no id": null,
+    "an object without a prototype": {
+      "id": "bp1",
+      "version": 0
+    }
+  },
+  "entities": {
+    "an app": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a player": null,
+    "an id of 64 characters": {
+      "blueprint": "bp1",
+      "id": "aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-aZ0_-abcd",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "an id of 65 characters": null,
+    "an id with a space": null,
+    "an id that is taken": null,
+    "an unknown blueprint": null,
+    "a position at 1e6": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        1000000,
+        -1000000,
+        0
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a position past 1e6": null,
+    "a position of two numbers": null,
+    "a position with NaN": null,
+    "a quaternion of length 0.91": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a quaternion of length 0.89": null,
+    "a quaternion of length 1.09": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        1,
+        0,
+        0
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a quaternion of length 1.11": null,
+    "a zero scale": null,
+    "a scale a 32-bit float makes zero": null,
+    "a scale a 32-bit float makes infinite": null,
+    "a negative scale": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        -1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "moved and uploaded by the sender": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": "coo",
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": "coo"
+    },
+    "moved and uploaded by another": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "pinned": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": true,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "pinned as text": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a field it does not know": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a small state": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {
+        "list": [
+          1,
+          null,
+          "x"
+        ],
+        "open": true
+      },
+      "type": "app",
+      "uploader": null
+    },
+    "a state of 8192 bytes": {
+      "characters": 8347,
+      "sha256": "21a0df57e6019b1c872bc30c08ea25ec4318e8c20ca693bde1065f9a402dd755"
+    },
+    "a state of 8193 bytes": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a state of 8193 bytes in fewer characters": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a state of 1024 items": {
+      "characters": 2208,
+      "sha256": "010e39bb47e4d3eaffd0817cad8bd8470b8ae19fce28c2ea7e30381715c9b9a9"
+    },
+    "a state of 1025 items": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a state 16 levels deep": {
+      "characters": 255,
+      "sha256": "f9bc08c95553b4d1689e392b8330c53e4cf9dfd34271eab9a5d60efd85d2eb20"
+    },
+    "a state 17 levels deep": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a state too deep": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a state as an array": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "a state with undefined": {
+      "blueprint": "bp1",
+      "id": "app1",
+      "mover": null,
+      "pinned": false,
+      "position": [
+        0,
+        1,
+        2
+      ],
+      "quaternion": [
+        0,
+        0,
+        0,
+        1
+      ],
+      "scale": [
+        1,
+        1,
+        1
+      ],
+      "state": {},
+      "type": "app",
+      "uploader": null
+    },
+    "nothing": null
+  },
+  "references": {
+    "asset://abc.glb": true,
+    "asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": true,
+    "asset://aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa": false,
+    "asset://": false,
+    "asset://.": false,
+    "asset://..": false,
+    "asset://a/b.glb": false,
+    "asset://a.glb?x=1": false,
+    "asset://a%2e.glb": false,
+    "ASSET://a.glb": false,
+    "https://a.test/a.glb": true,
+    "http://a.test:3000/a.glb": true,
+    "HTTPS://a.test/a.glb": false,
+    "https:/a.test": false,
+    "https://": false,
+    " https://a.test/a.glb": false,
+    "ftp://a.test/a.glb": false,
+    "/assets/a.glb": false,
+    "data:,x": false,
+    "blob:x": false,
+    "": false
+  }
+}
