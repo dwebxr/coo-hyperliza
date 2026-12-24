@@ -66,7 +66,9 @@ src/
 │   ├── managers/
 │   │   ├── behavior-manager.ts  # Autonomous behavior loop
 │   │   ├── message-manager.ts   # Chat message handling
-│   │   ├── voice-manager.ts     # Voice input/output
+│   │   ├── voice-manager.ts     # The voice of one connection: its two halves
+│   │   ├── voice-input.ts       # What it hears: limits, transcription, voice turns
+│   │   ├── voice-playback.ts    # What it says: speech, playback queue
 │   │   ├── emote-manager.ts     # Emote control
 │   │   ├── build-manager.ts     # Scene edits
 │   │   ├── guards.ts            # Activity lock: no autonomous step while a message is handled

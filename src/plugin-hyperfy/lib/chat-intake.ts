@@ -8,7 +8,7 @@
  *
  * ChatIntake is the conversation queue of one connection. It turns what players say to the agent
  * into turns, one at a time, in the order it arrived: the live chat messages as they came off the
- * socket, and what was heard in voice once it is transcribed (managers/voice-manager.ts hands each
+ * socket, and what was heard in voice once it is transcribed (managers/voice-input.ts hands each
  * transcript in as a message of its speaker). Chat and voice share the one queue because they
  * share one room: the message handler lets only the latest turn of a room answer, and the agent
  * has one voice and one chat to answer in. The sender's clock (createdAt) decides nothing.
