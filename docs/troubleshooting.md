@@ -19,7 +19,7 @@ Start with the agent's log: most of these have a line of their own there.
 
 ## Agent Joins as a Guest, Without Its Rank or Avatar
 - The log says `[Hyperfy] No session token on this connection`: `WS_URL` is a `ws://` or `http://` URL of a host that is not written as `localhost`, a loopback or a private address (a name that only resolves to one does not count), so the token would travel readable. Use `wss://`, or the host's private IP address on your own network.
-- `WS_URL` was changed: each world (scheme, host and port) has its own saved session, so the agent is a new guest in a world it has not joined before. With the old `WS_URL` it uses the session saved for that world again. See [The Session Token File](security.md#the-session-token-file).
+- `WS_URL` was changed: each world (scheme, host and port) has its own saved session, so the agent is a new guest in a world it has not joined before. With the old `WS_URL` it uses the session saved for that world again. If it is the same world under a new address, the saved session can be moved. See [The Session Token File](security.md#the-session-token-file).
 
 ## Agent Does Not Start: `[Usage] ... is not a number of 0 or more`
 - A usage setting in `.env` has a value that cannot be read; the log also says `[Usage] Not starting`. Leave it empty (for a limit: no limit; for the others: the default), or set a plain number (`0` turns that use off; `AI_MAX_TOKENS_<PURPOSE>` needs a number above 0).
@@ -37,7 +37,7 @@ Start with the agent's log: most of these have a line of their own there.
 - The world's snapshot could not be read (the line says why: a value that contains itself, more than 500,000 values, more than 32 MiB of strings and binary data, nesting deeper than 64 levels, or something neither server writes), or none came within 60 seconds. The agent leaves that connection and tries again with the usual backoff, up to every 5 minutes, and does not count as connected meanwhile. It joins once the world's state is within those limits: an app whose state is that large or holds itself has to be changed in the world.
 
 ## Models, Avatars or the Sky Missing; Uploads Refused
-- The log says `This world's assets ... will not be loaded` or `Uploads to this world are refused` when the agent joins: the world names its assets or API under another origin than `WS_URL` (for example `WS_URL=ws://192.168.1.5:3000/ws` while the world announces `http://my-box:3000/...`; for uploads also `127.0.0.1` against `localhost`). Use the world's own host name in `WS_URL`. See [What the Agent Downloads](downloads.md).
+- The log says `This world's assets ... will not be loaded` or `Uploads to this world are refused` when the agent joins: the world names its assets or API under another origin than `WS_URL` (for example `WS_URL=ws://192.168.1.5:3000/ws` while the world announces `http://my-box:3000/...`; for uploads also `127.0.0.1` against `localhost`). Use the world's own host name in `WS_URL`, and [move the saved session](security.md#the-session-token-file) to that address. See [What the Agent Downloads](downloads.md).
 - `[AgentLoader] Failed to load ... (refused)` for single assets: the URL is not a public `https://` address or the world's own origin.
 
 ## Avatar Not Shown

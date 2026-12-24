@@ -10,9 +10,10 @@ vi.mock('../hyperfy/src/core/storage.js', () => ({
 // settles (the failure itself surfaces as an unhandled rejection, see boundPhysicsInit)
 vi.mock('../hyperfy/src/core/loadPhysX.js', () => ({ loadPhysX: () => new Promise(() => {}) }));
 
-import { PHYSICS_INIT_TIMEOUT_MS, boundPhysicsInit, createAgentWorld } from './create-agent-world';
+import { PHYSICS_INIT_TIMEOUT_MS, boundPhysicsInit, createAgentWorld, sessionTokens } from './create-agent-world';
 import { destroyWorld } from '../lib/world-teardown';
 import { PACKET_NAMES } from '../lib/world-protocol';
+import { earlierSessionOrigin } from '../lib/world-url';
 import { worldVoice } from '../lib/world-voice';
 import { cooWorldSnapshot } from '../test-support/world-packets';
 import { closeServers, startServer } from '../test-support/net';
@@ -93,7 +94,7 @@ describe('the session token of each world', () => {
     });
     const answer = (_request: unknown, response: any) => response.setHeader('content-type', 'application/json').end('{"exists":true}');
     const [a, b] = [await startServer(answer), await startServer(answer)];
-    /** Joins the world on `port`, which issues `token`; what the socket carried, then what an upload did */
+    /** Joins the world on `server`, which issues `token`; what the socket carried, then what an upload did */
     const visit = async (server: typeof a, token: string) => {
       const { world } = createAgentWorld({ wsUrl: `ws://127.0.0.1:${server.port}/ws`, sandboxedScripts: false });
       try {
@@ -112,6 +113,13 @@ describe('the session token of each world', () => {
       expect(await visit(a, 'a-2')).toEqual(['a-1', 'Bearer a-2']);
       expect(await visit(b, 'b-1')).toEqual(['b-1', 'Bearer b-1']);
       expect(saved.has('authToken')).toBe(false);
+      // Under the origin as it is, not encrypted: where start() files an earlier version's token too
+      expect(saved.get('authTokens')).toEqual({ [`http://127.0.0.1:${a.port}`]: 'a-2', [`http://127.0.0.1:${b.port}`]: 'b-1' });
+      saved.clear();
+      saved.set('authToken', 'earlier');
+      sessionTokens.takeOver(earlierSessionOrigin(`ws://127.0.0.1:${a.port}/ws`)!);
+      expect(await visit(b, 'b-2')).toEqual([null, 'Bearer b-2']);
+      expect(await visit(a, 'earlier')).toEqual(['earlier', 'Bearer earlier']);
     } finally {
       vi.unstubAllGlobals();
       await closeServers();

@@ -63,7 +63,7 @@ describe('SessionTokens', () => {
     expect(logged()).not.toContain('old-token');
   });
 
-  it('reads the old value never again once tokens are kept per world, whatever it is by then', () => {
+  it('never uses the old value as a token again once tokens are kept per world, whatever it is by then', () => {
     // As an older version leaves it when it ran in between: whose the value is cannot be told
     const storage = storageWith({ authToken: 'later-guest', authTokens: { [A]: 'token-a' } });
     const tokens = new SessionTokens(storage);
