@@ -229,7 +229,7 @@ describe('realtimeSpeech: reading a text with gpt-realtime-2.1-mini', () => {
     const result = await read(reply);
     expect(FakeRealtime.last!.sent[1].item.content[0].text).toBe(read1);
     expect(result.audio).not.toBeNull();
-    // Not all of the reply was read: the reply is posted to chat as well (voice-manager.ts)
+    // Not all of the reply was read: the reply is posted to chat as well (managers/voice-playback.ts)
     expect(result.partial).toBe(true);
     expect((await read('いらっしゃいませ！')).partial).toBeUndefined();
     // A transcript that has the emoji (or anything else) is not the text that was read

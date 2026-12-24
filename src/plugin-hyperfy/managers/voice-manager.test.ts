@@ -14,7 +14,8 @@ vi.mock('@livekit/rtc-node', () => ({
 }));
 
 import { AgentRuntime, ModelType, logger } from '@elizaos/core';
-import { MAX_CONCURRENT_TRANSCRIPTIONS, MAX_HELD_VOICE_BYTES, MAX_SPEAKERS, MAX_SPOKEN_CODE_POINTS, MAX_UTTERANCE_BYTES, MIN_UTTERANCE_BYTES, UTTERANCE_PAUSE_MS, spokenPart } from './voice-manager';
+import { MAX_CONCURRENT_TRANSCRIPTIONS, MAX_HELD_VOICE_BYTES, MAX_SPEAKERS, MAX_UTTERANCE_BYTES, MIN_UTTERANCE_BYTES, UTTERANCE_PAUSE_MS } from './voice-input';
+import { MAX_SPOKEN_CODE_POINTS, spokenPart } from './voice-playback';
 import { installWorldChat } from '../lib/world-chat';
 import { sessionFor, sessionRuntime, withParts } from '../test-support/session';
 import { Events } from '../hyperfy/src/core/systems/Events.js';
@@ -52,8 +53,8 @@ describe('VoiceManager playback queue', () => {
       played.push(buf.toString());
     });
 
-    const first = manager.playAudio(audio('first'));
-    const second = manager.playAudio(audio('second'));
+    const first = manager.playback.playAudio(audio('first'));
+    const second = manager.playback.playAudio(audio('second'));
     await vi.advanceTimersByTimeAsync(2000);
     await Promise.all([first, second]);
 
@@ -66,8 +67,8 @@ describe('VoiceManager playback queue', () => {
       if (buf.toString() === 'bad') throw new Error('room gone');
     });
 
-    await manager.playAudio(audio('bad'));
-    await manager.playAudio(audio('good'));
+    await manager.playback.playAudio(audio('bad'));
+    await manager.playback.playAudio(audio('good'));
     expect(livekit.publishAudioStream).toHaveBeenCalledTimes(2);
   });
 
@@ -81,8 +82,8 @@ describe('VoiceManager playback queue', () => {
       return Promise.resolve();
     });
 
-    const hung = manager.playAudio(audio('hang'));
-    const next = manager.playAudio(audio('next'));
+    const hung = manager.playback.playAudio(audio('hang'));
+    const next = manager.playback.playAudio(audio('next'));
     await vi.advanceTimersByTimeAsync(120_000);
     await Promise.all([hung, next]);
 
@@ -94,7 +95,7 @@ describe('VoiceManager playback queue', () => {
   it('drops audio when too many utterances are queued', async () => {
     const { manager, livekit } = setup(() => new Promise((r) => setTimeout(r, 1000)));
 
-    const pending = [1, 2, 3, 4].map((n) => manager.playAudio(audio(String(n))));
+    const pending = [1, 2, 3, 4].map((n) => manager.playback.playAudio(audio(String(n))));
     await vi.advanceTimersByTimeAsync(5000);
     await Promise.all(pending);
 
@@ -104,8 +105,8 @@ describe('VoiceManager playback queue', () => {
   it('stop() discards queued playback', async () => {
     const { manager, livekit } = setup(() => new Promise((r) => setTimeout(r, 1000)));
 
-    const first = manager.playAudio(audio('first'));
-    const queued = manager.playAudio(audio('queued'));
+    const first = manager.playback.playAudio(audio('first'));
+    const queued = manager.playback.playAudio(audio('queued'));
     await vi.advanceTimersByTimeAsync(10);
     manager.stop();
     await vi.advanceTimersByTimeAsync(5000);
@@ -113,7 +114,7 @@ describe('VoiceManager playback queue', () => {
 
     expect(livekit.publishAudioStream).toHaveBeenCalledTimes(1);
     // managers are per connection: a stopped one stays inert
-    await manager.playAudio(audio('after'));
+    await manager.playback.playAudio(audio('after'));
     expect(livekit.publishAudioStream).toHaveBeenCalledTimes(1);
   });
 
@@ -124,7 +125,7 @@ describe('VoiceManager playback queue', () => {
       return new Promise((r) => setTimeout(r, 10_000));
     });
 
-    const playing = manager.playAudio(audio('long'));
+    const playing = manager.playback.playAudio(audio('long'));
     await vi.advanceTimersByTimeAsync(10);
     manager.stop();
     expect(signal?.aborted).toBe(true);
@@ -161,7 +162,7 @@ describe('VoiceManager.speak and the turn it speaks for', () => {
     await vi.waitFor(() => expect(livekit.publishAudioStream).toHaveBeenCalledTimes(1));
     // The second turn's reply is synthesized and waits for the first to finish playing
     const second = session.runTurn({ origin: 'chat', requesterId: 'p2', cancel: slot.signal }, () => manager.speak('Second reply'));
-    await vi.waitFor(() => expect((manager as any).pendingPlaybacks).toBe(2));
+    await vi.waitFor(() => expect((manager.playback as any).pendingPlaybacks).toBe(2));
     slot.abort();
     finishFirst();
     expect(await first).toBe('all');
@@ -307,11 +308,11 @@ describe('a voice reply through the real delivery and voice', () => {
     const slot = new AbortController();
     const delivery = deliver({ text: 'A very long answer that takes a minute to say' }, slot.signal);
     await vi.waitFor(() => expect(publishSignal).toBeDefined());
-    expect((manager as any).isSpeaking).toBe(true);
+    expect((manager.playback as any).isSpeaking).toBe(true);
     slot.abort();
     expect(publishSignal!.aborted).toBe(true);
     expect(await delivery).toMatchObject({ spoken: 'partial', posted: false });
-    expect((manager as any).isSpeaking).toBe(false);
+    expect((manager.playback as any).isSpeaking).toBe(false);
     expect(posted).toEqual([]);
     // What went out is remembered
     expect(stored).toEqual(['A very long answer that takes a minute to say']);
@@ -389,11 +390,11 @@ function listening({
   const session = withParts(sessionFor(world, { runtime }), { messages: { sendMessage } });
   const manager = session.voice;
   const heard: { text: string; speaker: string; turn: any }[] = [];
-  (manager as any).handleMessage = vi.fn(async (text: string, speaker: string) => void heard.push({ text, speaker, turn: currentTurn() }));
+  (manager.input as any).handleMessage = vi.fn(async (text: string, speaker: string) => void heard.push({ text, speaker, turn: currentTurn() }));
   manager.start();
   const emit = livekit.on.mock.calls.find(([event]) => event === 'audio')![1] as (data: unknown) => unknown;
   const say = (participant: string, buffer: Buffer) => emit({ participant, buffer });
-  const state = () => ({ speakers: (manager as any).speakers.size, transcribing: (manager as any).transcribing.size, held: (manager as any).heldVoiceBytes });
+  const state = () => ({ speakers: (manager.input as any).speakers.size, transcribing: (manager.input as any).transcribing.size, held: (manager.input as any).heldVoiceBytes });
   /** PCM seconds in each transcription request so far */
   const requests = () => speechToText.mock.calls.map(([, wav]) => (wav.length - 44) / 96_000);
   return { manager, session, budget, runtime, speechToText, emit, say, state, requests, heard, sendMessage, world, network, leave, rejoin, events };
@@ -570,7 +571,7 @@ describe('VoiceManager voice input', () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
     const { manager, session, runtime, say, leave } = listening();
     // The real turn handling, up to the event the message handler would take over
-    delete (manager as any).handleMessage;
+    delete (manager.input as any).handleMessage;
     runtime.ensureConnection = vi.fn().mockResolvedValue(undefined);
     runtime.emitEvent = vi.fn().mockResolvedValue(undefined);
     // A chat turn in progress: what was said meanwhile waits behind it
@@ -614,7 +615,7 @@ describe('VoiceManager voice input', () => {
   it('starts no turn for a queued transcript whose speaker left and came back under the same id before its turn', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
     const { manager, session, runtime, say, leave, rejoin } = listening();
-    delete (manager as any).handleMessage;
+    delete (manager.input as any).handleMessage;
     runtime.ensureConnection = vi.fn().mockResolvedValue(undefined);
     runtime.emitEvent = vi.fn().mockResolvedValue(undefined);
     let finishChat!: () => void;
@@ -968,7 +969,7 @@ describe('VoiceManager voice input', () => {
   it('drops what people say while the agent itself is talking', async () => {
     const { manager, say, state, speechToText } = listening();
     say('p1', loud(300));
-    (manager as any).isSpeaking = true;
+    (manager.playback as any).isSpeaking = true;
     say('p1', loud(300));
     say('p2', loud(300));
     expect(state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
@@ -1006,7 +1007,7 @@ describe('VoiceManager voice input', () => {
       expect(failing.state()).toEqual({ speakers: 0, transcribing: 0, held: 0 });
 
       const turnFails = listening();
-      (turnFails.manager as any).handleMessage = vi.fn().mockRejectedValue(new Error('turn failed'));
+      (turnFails.manager.input as any).handleMessage = vi.fn().mockRejectedValue(new Error('turn failed'));
       turnFails.say('p1', loud(300));
       await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
 
@@ -1164,7 +1165,7 @@ describe('VoiceManager shop links', () => {
     });
     const session = withParts(sessionFor(world, { runtime }), { emotes: { playEmote: vi.fn() }, messages: { sendMessage } });
     const speak = vi.spyOn(session.voice, 'speak');
-    await session.runTurn({ origin: 'voice', requesterId: 'p1' }, () => (session.voice as any).handleMessage('HoverBoardのリンクちょうだい', 'p1'));
+    await session.runTurn({ origin: 'voice', requesterId: 'p1' }, () => (session.voice.input as any).handleMessage('HoverBoardのリンクちょうだい', 'p1'));
     expect(sendMessage.mock.calls).toEqual([[link]]);
     expect(speak).not.toHaveBeenCalled();
   });
@@ -1354,7 +1355,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
       }),
     });
     const session = withParts(sessionFor(world, { runtime }), { emotes: { playEmote, stop: vi.fn() } });
-    const run = () => session.runTurn({ origin: 'voice', requesterId: 'p1' }, () => (session.voice as any).handleMessage('hello there', 'p1'));
+    const run = () => session.runTurn({ origin: 'voice', requesterId: 'p1' }, () => (session.voice.input as any).handleMessage('hello there', 'p1'));
     const posted = () => sent.filter(([name]) => name === 'chatAdded').map(([, msg]) => msg.body);
     return { session, world, runtime, playEmote, run, posted, outcome };
   }

@@ -71,7 +71,7 @@ export function createAgentWorld({ wsUrl, sandboxedScripts }: { wsUrl: string; s
   const protocol = adaptToWorldProtocol(world.network, sessionTokens)
   // Ranks and account ids as the world's server reports them (lib/authorization.ts reads them)
   trackWorldIdentity(world)
-  // Who is muted or has voice switched off (systems/liveKit.ts and managers/voice-manager.ts read it)
+  // Who is muted or has voice switched off (systems/liveKit.ts and managers/voice-input.ts read it)
   trackWorldVoice(world)
   // Only chat the server sent becomes a turn; chat.add never broadcasts (lib/world-chat.ts)
   installWorldChat(world)

@@ -8,14 +8,14 @@ import { getUsageBudget } from './usage-budget';
 
 /**
  * ElevenLabs speech as runtime models: speech-to-text for Hyperfy voice input
- * (managers/voice-manager.ts) and for other plugins, text-to-speech for other plugins (e.g.
+ * (managers/voice-input.ts) and for other plugins, text-to-speech for other plugins (e.g.
  * Discord voice). Hyperfy's own speech output calls the helper directly (utils.ts generateSpeech).
  * Used instead of @elizaos/plugin-elevenlabs.
  */
 
 const AUDIO_DOWNLOAD_TIMEOUT_MS = 30_000;
 // What one TEXT_TO_SPEECH call synthesizes at most; longer text is cut (Hyperfy voice has its own
-// cap, managers/voice-manager.ts)
+// cap, managers/voice-playback.ts)
 export const MAX_TTS_CODE_POINTS = 1000;
 
 /** The audio a TRANSCRIPTION call was given, as bytes. `net` is what a URL is downloaded through. */

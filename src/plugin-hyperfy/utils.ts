@@ -165,7 +165,7 @@ export function getWavHeader(
 // One deadline for a speech request and for reading its answer
 const TTS_REQUEST_TIMEOUT_MS = 30_000;
 // The audio of one utterance. A minute of speech is about 1 MB as 128 kbit/s MP3 and 6 MB as
-// 48 kHz PCM; what is spoken of one reply is capped before it is sent (voice-manager.ts)
+// 48 kHz PCM; what is spoken of one reply is capped before it is sent (managers/voice-playback.ts)
 export const MAX_SPEECH_AUDIO_BYTES = 16 * 1024 * 1024;
 // A transcript with word timings for at most 30 s of audio is a few kilobytes
 export const MAX_TRANSCRIPT_RESPONSE_BYTES = 1024 * 1024;

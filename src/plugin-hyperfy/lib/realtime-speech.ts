@@ -76,7 +76,7 @@ export interface RealtimeSpeech {
   audio: Buffer | null;
   /**
    * True when what was read is not all of the text (decorative emoji were left out of it): the
-   * reply is then posted to chat as well, so that nothing the emoji said is lost (voice-manager.ts)
+   * reply is then posted to chat as well, so that nothing the emoji said is lost (managers/voice-playback.ts)
    */
   partial?: boolean;
   /**

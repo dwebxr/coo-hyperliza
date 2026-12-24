@@ -97,7 +97,7 @@ describe('what core stores for a speaker, and what is read of it', () => {
     const { runtime, adapter, emitted } = coreRuntime();
     for (const method of ['info', 'debug', 'log', 'warn'] as const) vi.spyOn(console, method).mockImplementation(() => {});
     const session = sessionFor(worldWithBob(), { runtime });
-    await session.runTurn({ origin: 'voice', requesterId: 'bob-player-id' }, () => (session.voice as any).handleMessage('Coo, hello', 'bob-player-id'));
+    await session.runTurn({ origin: 'voice', requesterId: 'bob-player-id' }, () => (session.voice.input as any).handleMessage('Coo, hello', 'bob-player-id'));
     expect(emitted).toHaveLength(1);
     expect(emitted[0].message.content.channelType).toBe(ChannelType.WORLD);
     expect(adapter.entities.get(createUniqueUuid(runtime, 'bob-player-id'))).toMatchObject({ names: ['Bob', 'Bob'], metadata: { hyperfy: { id: 'bob-player-id', name: 'Bob', userName: 'Bob' } } });
