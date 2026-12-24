@@ -10,8 +10,9 @@ on:
 permissions:
   contents: read
 
+# A newer push to a pull request replaces the run before it; each merge into main gets its own
 concurrency:
-  group: ci-${{ github.workflow }}-${{ github.ref }}
+  group: ci-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
   cancel-in-progress: true
 
 jobs:
