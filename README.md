@@ -79,7 +79,7 @@ SECRET_SALT=another-long-random-string
 ```
 
 > [!IMPORTANT]
-> - `localstorage.json` holds the agent's Hyperfy auth token. Never commit it, and never paste logs that contain it.
+> - `localstorage.json` holds the agent's Hyperfy auth tokens. Never commit it, and never paste logs that contain it.
 > - Whoever may use the elizaOS web UI / API can read and rewrite `.env` and control the agent. Keep `SERVER_HOST=127.0.0.1`, `ELIZA_SERVER_AUTH_TOKEN`, `SERVER_API_KEY` (the same token) and `SENTRY_DSN=off` in `.env`, and set your own `SECRET_SALT`. Coo sets safe defaults when the elizaOS CLI loads this project, but a start that does not load it (`elizaos start --character <file>`, a failed build) is protected by `.env` alone.
 >
 > The whole of it is in [Security](docs/security.md).

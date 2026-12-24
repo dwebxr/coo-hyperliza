@@ -19,12 +19,13 @@ Start with the agent's log: most of these have a line of their own there.
 
 ## Agent Joins as a Guest, Without Its Rank or Avatar
 - The log says `[Hyperfy] No session token on this connection`: `WS_URL` is a `ws://` or `http://` URL of a host that is not written as `localhost`, a loopback or a private address (a name that only resolves to one does not count), so the token would travel readable. Use `wss://`, or the host's private IP address on your own network.
+- `WS_URL` was changed: each world (scheme, host and port) has its own saved session, so the agent is a new guest in a world it has not joined before. With the old `WS_URL` it is its old self again. See [The Session Token File](security.md#the-session-token-file).
 
 ## Agent Does Not Start: `[Usage] ... is not a number of 0 or more`
 - A usage setting in `.env` has a value that cannot be read; the log also says `[Usage] Not starting`. Leave it empty (for a limit: no limit; for the others: the default), or set a plain number (`0` turns that use off; `AI_MAX_TOKENS_<PURPOSE>` needs a number above 0).
 
 ## Agent Not Moving
-- Verify `WS_URL` is correct. A value that is not a `ws://`, `wss://`, `http://` or `https://` URL (including one that is only spaces) is reported once at startup (`[Hyperfy] WS_URL ...`) and the agent does not connect to any world until it is fixed and the agent restarted. When `WS_URL` is unset or empty, the agent joins `wss://chill.hyperfy.xyz/ws`.
+- Verify `WS_URL` is correct. A value that is not a `ws://`, `wss://`, `http://` or `https://` URL (including one that is only spaces) is reported once at startup (`[Hyperfy] WS_URL ...`) and the agent does not connect to any world until it is fixed and the agent restarted. The same goes for a `WS_URL` that is unset or empty: there is no default world.
 - Check if Hyperfy world is running
 - Check console error logs
 - The agent auto-reconnects to the Hyperfy world with exponential backoff (5s up to a maximum of 5 minutes). If the world is full or another session is already using the same auth token (`localstorage.json`), it retries every 5 minutes; a live session of the other user is not disturbed (coo-world lets a newcomer replace only a connection that no longer answers).

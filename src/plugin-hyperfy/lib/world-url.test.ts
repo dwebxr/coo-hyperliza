@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WORLD_WS_URL, resolveWorldWsUrl } from './world-url';
+import { resolveWorldWsUrl } from './world-url';
 
 describe('resolveWorldWsUrl', () => {
-  it('uses the default world only when WS_URL is unset or empty', () => {
-    expect(resolveWorldWsUrl(undefined)).toBe(DEFAULT_WORLD_WS_URL);
-    expect(resolveWorldWsUrl('')).toBe(DEFAULT_WORLD_WS_URL);
+  it.each([undefined, ''])('names no world when WS_URL is %j: the operator says which one to join', (raw) => {
+    expect(() => resolveWorldWsUrl(raw)).toThrow('WS_URL is not set');
   });
 
-  it('refuses a WS_URL that is set but only whitespace, instead of falling back to the default world', () => {
+  it('refuses a WS_URL that is set but only whitespace', () => {
     expect(() => resolveWorldWsUrl('   ')).toThrow('WS_URL is set but blank');
     expect(() => resolveWorldWsUrl('\t\n')).toThrow('WS_URL is set but blank');
   });

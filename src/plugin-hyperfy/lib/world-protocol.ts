@@ -1,5 +1,6 @@
 import { Packr } from 'msgpackr';
-import { WORLD_URL_PROTOCOLS, sessionTokenProblem } from './world-url';
+import type { WorldSession } from './session-tokens';
+import { WORLD_URL_PROTOCOLS, sessionTokenProblem, worldHttpOrigin } from './world-url';
 import { describeUrl } from './log-url';
 import { readChatMessage } from './chat-intake';
 import { RateLimitedLog } from './rate-limited-log';
@@ -470,8 +471,9 @@ export interface WorldProtocol {
  * Whether the connection may carry a session token is decided from the URL alone
  * (sessionTokenProblem, lib/world-url.ts), whether or not a token is saved. Where it may not, the
  * connection is made without one: the world treats the agent as a new guest, the token it issues
- * for that guest is neither stored (the engine would store it, replacing a saved one) nor used for
- * uploads, so the agent is a new guest on every connection there.
+ * for that guest is neither stored nor used for uploads, so the agent is a new guest on every
+ * connection there. Elsewhere `session` is asked for, and given, the token of the origin that is
+ * dialled (lib/session-tokens.ts).
  *
  * What waits for the engine's flush is bounded (MAX_QUEUED_PACKETS, MAX_QUEUED_BYTES). When more
  * would wait, the connection is closed instead of dropping packets: a dropped packet would leave
@@ -481,11 +483,12 @@ export interface WorldProtocol {
  * reconnect logic joins again with a fresh snapshot. A queued kick is kept, so the service still
  * sees why the world wanted the agent gone.
  */
-export function adaptToWorldProtocol(network: any, getAuthToken: () => string | null | undefined): WorldProtocol {
+export function adaptToWorldProtocol(network: any, session: WorldSession): WorldProtocol {
   const engineOnClose = network.onClose;
   const engineFlush = network.flush;
   const reportedOversized = new Set<string>();
-  let tokenWithheld = false;
+  // The world a token may be used with: null before init, and when the token is withheld
+  let tokenOrigin: string | null = null;
   let queuedBytes = 0;
   let overflowed = false;
   let closeReported = false;
@@ -541,8 +544,8 @@ export function adaptToWorldProtocol(network: any, getAuthToken: () => string | 
     }
     url.hash = '';
     const problem = sessionTokenProblem(url);
-    tokenWithheld = problem !== null;
-    const authToken = problem ? null : getAuthToken();
+    tokenOrigin = problem ? null : worldHttpOrigin(url.href);
+    const authToken = tokenOrigin && session.get(tokenOrigin);
     if (problem) {
       console.error(
         `[Hyperfy] No session token on this connection: ${problem}, and the token would travel readable in the URL. ` +
@@ -624,15 +627,18 @@ export function adaptToWorldProtocol(network: any, getAuthToken: () => string | 
 
   network.onClose = (event: unknown) => reportClose(event);
 
-  // The engine's onSnapshot stores the token the world issued (storage.set('authToken', ...)). On a
-  // connection made without a token that is a new guest's: it must not be stored, so the engine is
-  // handed what is saved (a saved token, or nothing) to store again.
+  // The engine's onSnapshot stores the token the world issued under one key for every world
+  // (storage.set('authToken', ...)). It is handed what that key holds to store again, and the token
+  // is saved for this world here, unless it is the one of a guest on a connection made without.
   const engineOnSnapshot = network.onSnapshot;
-  network.onSnapshot = (data: unknown) =>
-    engineOnSnapshot.call(network, tokenWithheld && data && typeof data === 'object' ? { ...data, authToken: getAuthToken() } : data);
+  network.onSnapshot = (data: unknown) => {
+    if (!data || typeof data !== 'object') return engineOnSnapshot.call(network, data);
+    engineOnSnapshot.call(network, { ...data, authToken: session.engineValue() });
+    if (tokenOrigin) session.save(tokenOrigin, (data as { authToken?: unknown }).authToken);
+  };
 
   return {
-    sessionToken: () => (tokenWithheld ? null : (getAuthToken() ?? null)),
+    sessionToken: () => tokenOrigin && session.get(tokenOrigin),
     onUnreadableBeforeSnapshot: (listener) => {
       beforeSnapshot = listener;
     },

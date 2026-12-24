@@ -30,11 +30,15 @@ import {
   resetReportedPacketIds,
   writeClientPacket,
 } from './world-protocol';
+import { type EngineStorage, SessionTokens, type WorldSession } from './session-tokens';
+import * as engineStorage from '../hyperfy/src/core/storage.js';
 import { sessionTokenProblem } from './world-url';
 import { PACKET_LIMITS } from './packet-decode';
 import { cooWorldSnapshot } from '../test-support/world-packets';
 
 const TOKEN = 'test-session-token';
+/** A session whose saved token is `token` for every world; what a world issues is not kept */
+const sessionOf = (token: string | null): WorldSession => ({ get: () => token, save: () => {}, engineValue: () => null });
 // How the world encodes what it sends
 const serverPackr = new Packr({ structuredClone: true });
 
@@ -253,7 +257,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
   const socket = () => FakeWebSocket.instances[0];
 
   it('says why each frame it cannot read before the snapshot was read could not be read, and nothing after the snapshot', () => {
-    const protocol = adaptToWorldProtocol(network, () => null);
+    const protocol = adaptToWorldProtocol(network, sessionOf(null));
     const heard: string[] = [];
     protocol.onUnreadableBeforeSnapshot((why) => heard.push(why));
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -272,7 +276,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
   });
 
   it('connects with the session token and the protocol version', () => {
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws', name: 'Coo Bot' });
     const url = new URL(socket().url);
     expect(url.searchParams.get('authToken')).toBe(TOKEN);
@@ -282,7 +286,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
   });
 
   it('leaves the token out when there is none yet', () => {
-    adaptToWorldProtocol(network, () => null);
+    adaptToWorldProtocol(network, sessionOf(null));
     network.init({ wsUrl: 'wss://world.test/ws?authToken=old&authToken=older' });
     expect(new URL(socket().url).searchParams.has('authToken')).toBe(false);
   });
@@ -293,7 +297,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
     ['ws://', '<invalid URL, 5 characters>'],
   ])('rejects a malformed URL before reading the token: %s', (wsUrl, shown) => {
     const getAuthToken = vi.fn(() => TOKEN);
-    adaptToWorldProtocol(network, getAuthToken);
+    adaptToWorldProtocol(network, { ...sessionOf(null), get: getAuthToken });
     expect(() => network.init({ wsUrl })).toThrow(`Invalid Hyperfy WebSocket URL: ${shown}`);
     expect(getAuthToken).not.toHaveBeenCalled();
     expect(FakeWebSocket.instances).toHaveLength(0);
@@ -301,7 +305,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it.each(['localhost:3000/ws', 'ftp://world.test/ws'])('rejects an unsupported protocol: %s', (wsUrl) => {
     const getAuthToken = vi.fn(() => TOKEN);
-    adaptToWorldProtocol(network, getAuthToken);
+    adaptToWorldProtocol(network, { ...sessionOf(null), get: getAuthToken });
     expect(() => network.init({ wsUrl })).toThrow(`Unsupported Hyperfy WebSocket protocol: ${new URL(wsUrl).protocol}`);
     expect(getAuthToken).not.toHaveBeenCalled();
     expect(FakeWebSocket.instances).toHaveLength(0);
@@ -323,7 +327,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
     'ws://[fd12:3456::1]/ws',
   ])('sends the session token to %s: encrypted, or a loopback or private address', (wsUrl) => {
     const error = vi.spyOn(console, 'error').mockImplementation(() => {});
-    const protocol = adaptToWorldProtocol(network, () => TOKEN);
+    const protocol = adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl });
     expect(new URL(socket().url).searchParams.getAll('authToken')).toEqual([TOKEN]);
     expect(protocol.sessionToken()).toBe(TOKEN);
@@ -348,7 +352,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
     'ws://my-lan-box:3000/ws',
   ])('connects to %s without the session token, says why once, and never prints the token', (wsUrl) => {
     const logs = (['log', 'warn', 'error', 'info', 'debug'] as const).map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
-    const protocol = adaptToWorldProtocol(network, () => TOKEN);
+    const protocol = adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: `${wsUrl}?authToken=old&other=keep`, name: 'Coo Bot' });
     const url = new URL(socket().url);
     expect(url.searchParams.has('authToken')).toBe(false);
@@ -372,61 +376,84 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
      * The engine's ClientNetwork joined at `wsUrl` through the adapter, the storage being the stub
      * above; the world systems its onSnapshot hands the snapshot to take it and do nothing.
      */
-    function join(wsUrl: string) {
+    function join(wsUrl: string, issues = 'guest-token-1') {
       const takes = { deserialize() {} };
       const engineWorld: any = { loader: { preload() {}, execPreload() {} }, environment: {}, collections: takes, settings: takes, chat: takes, blueprints: takes, entities: takes };
       const engineNetwork: any = new ClientNetwork(engineWorld);
-      // As the service reads it: storage.get('authToken'), here the stub's map
-      const protocol = adaptToWorldProtocol(engineNetwork, () => (saved.get('authToken') as string | undefined) ?? null);
+      // As the service does (session/create-agent-world.ts), on the stub's map
+      const protocol = adaptToWorldProtocol(engineNetwork, new SessionTokens((engineStorage as { storage: EngineStorage }).storage));
       engineNetwork.init({ wsUrl });
       // What the engine's flush() calls for the world's snapshot: its own ClientNetwork.onSnapshot
-      engineNetwork.onSnapshot({ ...cooWorldSnapshot(), authToken: 'guest-token-1' });
+      engineNetwork.onSnapshot({ ...cooWorldSnapshot(), authToken: issues });
       return { protocol, url: new URL(FakeWebSocket.instances.at(-1)!.url) };
     }
 
     it('keeps no guest token from a cleartext public world and gives uploads none: the agent is a new guest on every connection there', () => {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       const first = join('ws://world.test/ws');
-      expect(saved.has('authToken')).toBe(false);
+      expect(saved.size).toBe(0);
       expect(first.protocol.sessionToken()).toBeNull();
       expect(first.url.searchParams.has('authToken')).toBe(false);
       const again = join('ws://world.test/ws');
       expect(again.url.searchParams.has('authToken')).toBe(false);
-      expect(saved.has('authToken')).toBe(false);
+      expect(saved.size).toBe(0);
       // One line per connection, naming why
       expect(error.mock.calls.map(([line]) => String(line))).toEqual([expect.stringContaining('[Hyperfy] No session token on this connection'), expect.stringContaining('[Hyperfy] No session token on this connection')]);
     });
 
     it('stores the token an encrypted world issues and uses it from then on (control)', () => {
       const first = join('wss://world.test/ws');
-      expect(saved.get('authToken')).toBe('guest-token-1');
+      expect(saved).toEqual(new Map([['authTokens', { 'https://world.test': 'guest-token-1' }]]));
       expect(first.protocol.sessionToken()).toBe('guest-token-1');
       expect(join('wss://world.test/ws').url.searchParams.get('authToken')).toBe('guest-token-1');
     });
+
+    it('sends each world the token of its own origin only, on the socket and with uploads, when WS_URL changes', () => {
+      const token = (joined: ReturnType<typeof join>) => [joined.url.searchParams.get('authToken'), joined.protocol.sessionToken()];
+      expect(token(join('wss://a.test/ws', 'token-a'))).toEqual([null, 'token-a']);
+      expect(token(join('wss://b.test/ws', 'token-b'))).toEqual([null, 'token-b']);
+      expect(token(join('wss://a.test:8443/ws', 'token-c'))).toEqual([null, 'token-c']);
+      expect(token(join('wss://a.test/other', 'renewed-a'))).toEqual(['token-a', 'renewed-a']);
+      expect(token(join('wss://b.test/ws', 'token-b'))).toEqual(['token-b', 'token-b']);
+      expect(token(join('wss://a.test/ws', 'renewed-a'))).toEqual(['renewed-a', 'renewed-a']);
+    });
+
+    it('carries the token saved by an earlier version over to the first world it may be sent to, and the engine leaves the old value', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'info').mockImplementation(() => {});
+      saved.set('authToken', 'old-token');
+      // Not to a cleartext public world, where it is not sent either
+      expect(join('ws://world.test/ws').protocol.sessionToken()).toBeNull();
+      expect(saved).toEqual(new Map([['authToken', 'old-token']]));
+      expect(join('wss://world.test/ws', 'old-token').url.searchParams.get('authToken')).toBe('old-token');
+      expect(join('wss://b.test/ws', 'token-b').url.searchParams.has('authToken')).toBe(false);
+      expect(saved).toEqual(new Map<string, unknown>([['authToken', 'old-token'], ['authTokens', { 'https://world.test': 'old-token', 'https://b.test': 'token-b' }]]));
+    });
   });
 
-  it("does not let the engine replace the saved token with the guest token of a connection made without it", () => {
+  it('saves the token a world issues for that world, and hands the engine the snapshot with what its own store holds', () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     // The engine's onSnapshot stores data.authToken (ClientNetwork.js: storage.set('authToken', data.authToken))
     const stored: unknown[] = [];
+    const save = vi.fn();
     const engine = (wsUrl: string) => {
       const fake: any = { onClose: () => {}, onSnapshot: (data: { authToken: unknown }) => void stored.push(data.authToken) };
-      adaptToWorldProtocol(fake, () => TOKEN);
+      adaptToWorldProtocol(fake, { get: () => TOKEN, save, engineValue: () => 'as-it-was' });
       fake.init({ wsUrl });
       return fake;
     };
     const snapshot = { id: 'guest-1', authToken: 'token-of-a-new-guest', chat: [] };
     engine('ws://world.test/ws').onSnapshot(snapshot);
-    expect(stored).toEqual([TOKEN]);
+    expect(save).not.toHaveBeenCalled();
+    engine('wss://world.test/ws').onSnapshot({ ...snapshot, authToken: 'renewed-token' });
+    expect(save.mock.calls).toEqual([['https://world.test', 'renewed-token']]);
+    expect(stored).toEqual(['as-it-was', 'as-it-was']);
     // The snapshot itself is not changed
     expect(snapshot.authToken).toBe('token-of-a-new-guest');
-    // A connection that sent the token keeps what the world answers (it may renew it)
-    engine('wss://world.test/ws').onSnapshot({ ...snapshot, authToken: 'renewed-token' });
-    expect(stored).toEqual([TOKEN, 'renewed-token']);
   });
 
   it.each(['ws:', 'wss:', 'http:', 'https:'])('accepts %s and replaces existing parameters and the fragment', (protocol) => {
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({
       wsUrl: `${protocol}//localhost/ws?v=1&v=0&authToken=old&authToken=older&name=old&name=older&avatar=old&avatar=older&other=keep#hash`,
       name: 'Coo Bot',
@@ -447,7 +474,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
         throw new SyntaxError(`Wrong url scheme: ${url}`);
       }
     });
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     let failure: any;
     try {
       network.init({ wsUrl: 'wss://world.test/ws?other=private' });
@@ -462,7 +489,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it('sends plain packets and queues what the world sends', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws' });
 
     network.send('chatAdded', { id: 'm1', body: 'hi' });
@@ -482,7 +509,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
     function connected() {
       const error = vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.spyOn(console, 'log').mockImplementation(() => {});
-      adaptToWorldProtocol(network, () => TOKEN);
+      adaptToWorldProtocol(network, sessionOf(TOKEN));
       network.init({ wsUrl: 'wss://world.test/ws' });
       const ws = socket();
       ws.close = vi.fn(() => void (ws.readyState = 3));
@@ -589,7 +616,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it("hands the engine a chat message with the world's kind: tip announcements, a relayed app line, a player's message", () => {
     network.onChatAdded = vi.fn();
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws' });
     const createdAt = '2026-12-24T00:00:00.000Z';
     // A public announcement (no sender fields), the recipient's own (null ones), an app's line, a player's
@@ -608,7 +635,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it('drops a frame above 8 MB before decoding it, and frames that are not binary, with one line for the burst', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws' });
     // A well-formed chat packet that would be queued if it were decoded
     const big = serverPackr.pack([2, { id: 'm1', body: 'x'.repeat(MAX_SERVER_FRAME_BYTES) }]);
@@ -629,7 +656,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it('drops oversized chat packets and warns once without their contents', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws' });
     const data = { body: TOKEN + 'あ'.repeat(12 * 1024) };
     const size = writeClientPacket('chatAdded', data).byteLength;
@@ -646,7 +673,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it.each(['entityEvent', 'blueprintAdded', 'blueprintModified', 'ai'])('allows %s between 32 and 64 KiB, then warns once above 64 KiB', (name) => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws' });
     const data = 'x'.repeat(40 * 1024);
 
@@ -667,7 +694,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
 
   it('reports a disconnect without the socket URL, and destroy() removes the same listeners', () => {
     const log = vi.spyOn(console, 'log').mockImplementation(() => {});
-    adaptToWorldProtocol(network, () => TOKEN);
+    adaptToWorldProtocol(network, sessionOf(TOKEN));
     network.init({ wsUrl: 'wss://world.test/ws' });
     const ws = socket();
 
@@ -712,7 +739,7 @@ describe('outgoingPacketProblem', () => {
     const frames: unknown[] = [];
     const network: any = { queue: [], onClose: () => {}, flush: () => {}, ws: { send: (frame: unknown) => void frames.push(frame) } };
     vi.spyOn(console, 'warn').mockImplementation(() => {});
-    adaptToWorldProtocol(network, () => null);
+    adaptToWorldProtocol(network, sessionOf(null));
     expect(network.send('entityAdded', { id: 'e', state: { a: 'x'.repeat(33 * 1024) } })).toBe(false);
     expect(network.send('entityAdded', { id: 'e' })).toBe(true);
     expect(frames).toHaveLength(1);

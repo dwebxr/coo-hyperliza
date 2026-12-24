@@ -177,7 +177,9 @@ describe('HyperfyService connection lifecycle (offline)', () => {
   it.each([
     ['play.example.com/ws', 'WS_URL is not a valid URL'],
     ['   ', 'WS_URL is set but blank'],
-  ])('start() with WS_URL=%j logs why and never connects (not even to the default world) or retries', async (wsUrl, reason) => {
+    ['', 'WS_URL is not set'],
+    [undefined, 'WS_URL is not set'],
+  ])('start() with WS_URL=%j logs why and never connects to any world or retries', async (wsUrl, reason) => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.stubEnv('WS_URL', wsUrl);

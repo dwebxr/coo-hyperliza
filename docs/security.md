@@ -4,7 +4,13 @@ What an operator has to know about the session token, the elizaOS web UI / API, 
 
 ## The Session Token File
 
-`localstorage.json` holds the agent's Hyperfy auth token. Never commit it, and never paste logs that contain it.
+`localstorage.json` holds the agent's Hyperfy auth tokens: its saved identity in each world it has joined, one per world. A world is told apart by the origin of `WS_URL` (scheme, host and port, not the path), and a token is only ever sent to the world it was saved for. Never commit the file, and never paste logs that contain a token.
+
+Earlier versions kept one token without the world it was for. On the first start after updating, it is taken as that of the world in `WS_URL`, and the log says which. So before that start:
+- Leave `WS_URL` as it was. Change it afterwards.
+- If `WS_URL` was unset or empty, set `WS_URL=wss://chill.hyperfy.xyz/ws`, the world the agent joined then, to keep its identity there.
+
+(A world the token may not be sent to, see [What the World Can Make the Agent Take In](intake.md), takes nothing over: the first one it may be sent to counts.) The old value also stays in the file, for an earlier version only.
 
 ## The elizaOS Web UI / API
 

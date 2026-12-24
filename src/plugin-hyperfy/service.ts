@@ -92,7 +92,7 @@ export class HyperfyService extends Service {
       console.error(`[Hyperfy] ${error.message}. Not connecting to any world.`)
       return service
     }
-    console.info(`Attempting automatic connection to default Hyperfy URL: ${describeUrl(wsUrl)}`)
+    console.info(`Attempting automatic connection to WS_URL: ${describeUrl(wsUrl)}`)
     const defaultWorldId = createUniqueUuid(runtime, runtime.agentId + '-default-hyperfy') as UUID
 
     service
@@ -138,7 +138,7 @@ export class HyperfyService extends Service {
 
   /**
    * Connects to a Hyperfy world. Concurrent calls share the in-flight attempt.
-   * Note: the auth token comes from localstorage.json (ClientNetwork ignores initialAuthToken).
+   * Note: the auth token comes from localstorage.json (lib/session-tokens.ts; ClientNetwork ignores initialAuthToken).
    */
   connect(config: ConnectConfig): Promise<void> {
     if (!this.connectPromise) {
