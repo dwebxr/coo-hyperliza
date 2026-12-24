@@ -453,7 +453,7 @@ describe('VoiceManager voice input', () => {
     expect(heard.map(({ text }) => text)).toEqual(['the blue house']);
     expect(recorded).toEqual([]);
     expect(lines.map(String).join('\n')).not.toContain('blue house');
-    // The list does record a call made through the runtime
+    // The list is the one the runtime keeps
     await runtime.useModel(ModelType.TEXT_SMALL, { prompt: 'x' });
     expect(recorded).toHaveLength(1);
   });

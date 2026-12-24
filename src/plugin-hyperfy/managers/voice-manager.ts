@@ -370,8 +370,8 @@ export class VoiceManager {
   private async processTranscription(participant: string, utterance: Utterance, presence: object) {
     let transcript: unknown;
     try {
-      // One attempt, by the registered model itself: runtime.useModel would also write what it is
-      // given and what it answers to the database (its record of model calls)
+      // One attempt, by the registered model itself: neither the audio nor the answer enters the
+      // runtime's record of model calls
       const speechToText = this.runtime.getModel(ModelType.TRANSCRIPTION);
       if (!speechToText) return;
       const pcm = Buffer.concat(utterance.buffers, utterance.bytes);
