@@ -581,4 +581,26 @@ describe('ChatIntake', () => {
     expect(voice).toHaveBeenCalledTimes(1 + CHAT_SENDER_BURST);
     expect(voice.mock.calls[0][1]).toMatchObject({ cancelled: false });
   });
+
+  it('withdraws waiting messages: they get no turn, their places are free again, and whoever asked is told', async () => {
+    const order: string[] = [];
+    const discarded: string[] = [];
+    let finishFirst!: () => void;
+    const chat = new ChatIntake({
+      log: () => {},
+      discarded: (msg) => void discarded.push(msg.id),
+      handle: (msg) => {
+        order.push(msg.id);
+        return msg.id === 'a1' ? new Promise<void>((resolve) => (finishFirst = resolve)) : Promise.resolve();
+      },
+    });
+    for (const [id, from] of [['a1', 'alice'], ['a2', 'alice'], ['b1', 'bob'], ['a3', 'alice']]) chat.accept(message(id, from));
+    await vi.waitFor(() => expect(order).toEqual(['a1']));
+    chat.withdraw((msg) => msg.fromId === 'alice');
+    expect(discarded.sort()).toEqual(['a2', 'a3']);
+    expect(chat.waiting).toBe(1);
+    finishFirst();
+    await chat.idle();
+    expect(order).toEqual(['a1', 'b1']);
+  });
 });

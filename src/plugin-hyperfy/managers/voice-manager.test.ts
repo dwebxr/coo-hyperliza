@@ -369,7 +369,7 @@ function listening({
   // Everyone who speaks is a player in the world until they leave (or never was: `absent`)
   const gone = new Set<string>(absent);
   const events = new Events({});
-  const network: Record<string, any> = {};
+  const network = { enqueue: (_handler: string, _data: unknown) => {} };
   const world = { livekit, events, network, entities: { player: { setSpeaking: vi.fn() }, getPlayer: (id: string) => (gone.has(id) ? undefined : { data: { id, name: id } }) } };
   trackWorldVoice(world);
   /** What the engine does when a player's entity is removed: the entity is gone, and 'leave' is emitted */
@@ -609,9 +609,9 @@ describe('VoiceManager voice input', () => {
 
   // What the world's server sends to silence p1, and to undo it
   describe.each([
-    ['muted', (network: any, off: boolean) => network.onMute({ playerId: 'p1', muted: off })],
-    ['given the level disabled', (network: any, off: boolean) => network.onLiveKitLevel({ playerId: 'p1', level: off ? 'disabled' : null })],
-    ["silenced by the world's default level", (network: any, off: boolean) => network.onSettingsModified({ key: 'voice', value: off ? 'disabled' : 'spatial' })],
+    ['muted', (network: any, off: boolean) => network.enqueue('onMute', { playerId: 'p1', muted: off })],
+    ['given the level disabled', (network: any, off: boolean) => network.enqueue('onLiveKitLevel', { playerId: 'p1', level: off ? 'disabled' : null })],
+    ["silenced by the world's default level", (network: any, off: boolean) => network.enqueue('onSettingsModified', { key: 'voice', value: off ? 'disabled' : 'spatial' })],
   ])('a speaker who is %s', (_how, silence) => {
     beforeEach(() => void vi.spyOn(console, 'info').mockImplementation(() => {}));
 
@@ -659,8 +659,12 @@ describe('VoiceManager voice input', () => {
       say('p1', loud(300));
       await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
       expect(session.conversation.waiting).toBe(1);
+      // What they typed waits on; only what they said is withdrawn
+      session.conversation.accept({ id: 'c2', body: 'typed', fromId: 'p1', from: 'P1', kind: 'player', createdAt: '' });
       silence(network, true);
+      expect(session.conversation.waiting).toBe(1);
       if (undone) silence(network, false);
+      (session.messages as any).handleMessage = async () => {};
       finishChat();
       await vi.advanceTimersByTimeAsync(0);
       await session.conversation.idle();
@@ -668,11 +672,55 @@ describe('VoiceManager voice input', () => {
     });
   });
 
+  it('takes back a spoken stop whose room state is still being read when its speaker is muted', async () => {
+    vi.spyOn(console, 'info').mockImplementation(() => {});
+    for (const waits of [true, false]) {
+      const { session, runtime, say, network, world } = listening({ transcribe: async () => 'stop' });
+      const stopAllActions = vi.fn();
+      (world as any).controls = { stopAllActions };
+      (world.entities as any).items = new Map([['p1', { data: { id: 'p1', type: 'player', name: 'p1' } }]]);
+      const reads: ((state: null) => void)[] = [];
+      runtime.getParticipantUserState = vi.fn(() => new Promise((resolve) => reads.push(resolve)));
+      let finishChat = () => {};
+      (session.messages as any).handleMessage = () => new Promise<void>((resolve) => (finishChat = resolve));
+      if (waits) session.conversation.accept({ id: 'c1', body: 'hello', fromId: 'p9', from: 'P9', kind: 'player', createdAt: '' });
+      const accept = vi.spyOn(session.conversation, 'accept');
+      // Muted while it waits, or between its being queued and its turn
+      if (!waits) accept.mockImplementationOnce((msg, handle) => {
+        accept.mockRestore();
+        const admission = session.conversation.accept(msg, handle);
+        network.enqueue('onMute', { playerId: 'p1', muted: true });
+        return admission;
+      });
+      say('p1', loud(300));
+      await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+      expect(reads).toHaveLength(1);
+      if (waits) network.enqueue('onMute', { playerId: 'p1', muted: true });
+      network.enqueue('onMute', { playerId: 'p1', muted: false });
+      reads[0](null);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(stopAllActions).not.toHaveBeenCalled();
+      finishChat();
+    }
+  });
+
+  it('keeps nothing of someone who is not in the world: what arrives before they come back is not part of what they say then', async () => {
+    const { say, leave, rejoin, requests, state } = listening();
+    say('p1', loud(100));
+    leave('p1');
+    say('p1', loud(500));
+    expect(state().held).toBe(0);
+    rejoin('p1');
+    say('p1', loud(200));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    expect(requests()).toEqual([0.2]);
+  });
+
   it('goes on hearing the others when one speaker is muted, and nothing after stop() follows the world', async () => {
     const { say, network, manager, heard, world } = listening();
     say('p1', loud(300));
     say('p2', loud(300));
-    network.onMute({ playerId: 'p1', muted: true });
+    network.enqueue('onMute', { playerId: 'p1', muted: true });
     await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
     expect(heard.map(({ speaker }) => speaker)).toEqual(['p2']);
     manager.stop();

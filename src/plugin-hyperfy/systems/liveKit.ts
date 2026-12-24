@@ -200,7 +200,7 @@ export class AgentLiveKit extends System {
         const stream = new AudioStream(track);
         for await (const frame of stream) {
           if (!track.sid || this.room !== room) return;
-          // Muted, or voice switched off for them: their client may go on sending, nothing of it is kept
+          // Frames are skipped while the player is muted or their voice level is 'disabled'
           if (worldVoice(this.world)?.hears(participant.identity) === false) continue;
           const int16 = frame.data;
           try {

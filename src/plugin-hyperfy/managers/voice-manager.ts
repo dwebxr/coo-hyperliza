@@ -103,6 +103,8 @@ export class VoiceManager {
   private transcribing: Set<string> = new Set();
   private leaveListener: ((data: unknown) => void) | null = null;
   private leaveSource: any = null;
+  /** The transcripts queued as messages: a speaker's are withdrawn when they are forgotten, what they typed is not */
+  private transcripts = new WeakSet<object>();
   private stopFollowingVoice: (() => void) | null = null;
   /**
    * Each speaker's presence since they last left (the engine's 'leave') or were muted or had voice
@@ -206,6 +208,8 @@ export class VoiceManager {
       if (typeof participant !== 'string' || !participant || participant.length > CHAT_ID_MAX_LENGTH) return;
       if (!Buffer.isBuffer(buffer) || buffer.length < 2 || buffer.length > MAX_FRAME_BYTES) return;
       if (!isLoudEnough(buffer)) return;
+      // Someone who is not a player in the world now (not yet, or no longer) is not listened to
+      if (!this.session.world?.entities?.getPlayer?.(participant)) return this.discard(participant);
       // Not while the agent is talking: its own voice comes back through open microphones
       if (this.isSpeaking) return this.discard(participant);
       if (!this.ingressOpen()) return this.discard(participant);
@@ -282,6 +286,7 @@ export class VoiceManager {
   private forget(participant: string): void {
     this.discard(participant);
     this.presence.delete(participant);
+    this.session.conversation.withdraw((msg) => msg.fromId === participant && this.transcripts.has(msg));
   }
 
   /** Whether the world lets `participant` be heard: not muted, voice not switched off (lib/world-voice.ts) */
@@ -408,17 +413,16 @@ export class VoiceManager {
     // behind what was typed or said before it, by the queue's rules (lib/chat-intake.ts), so two
     // people speaking at once are answered one after the other instead of the later turn taking
     // the earlier one's answer away after its model call
-    const admission = this.session.conversation.accept(
-      {
-        id: `voice-${crypto.randomUUID()}`,
-        body: text,
-        fromId: participant,
-        from: shownName(speaker.data?.name) || null,
-        kind: 'player',
-        createdAt: new Date().toISOString(),
-      },
-      (msg, slot) => this.handleTranscript(msg, slot, presence)
-    );
+    const message: ReceivedChatMessage = {
+      id: `voice-${crypto.randomUUID()}`,
+      body: text,
+      fromId: participant,
+      from: shownName(speaker.data?.name) || null,
+      kind: 'player',
+      createdAt: new Date().toISOString(),
+    };
+    this.transcripts.add(message);
+    const admission = this.session.conversation.accept(message, (msg, slot) => this.handleTranscript(msg, slot, presence));
     if (admission !== 'queued') logger.info(`[VoiceManager] Not answering a transcript: ${admission}`);
   }
 
@@ -427,6 +431,8 @@ export class VoiceManager {
     const playerId = msg.fromId as UUID;
     // Someone who left or was muted while their transcript waited is not answered, back or not
     if (!this.stillPresent(playerId, presence)) {
+      // Nor does a stop it asked for, whose room state is still being read, take effect any more
+      this.session.claimStop(msg);
       logger.info(DROPPED_TRANSCRIPT);
       return;
     }

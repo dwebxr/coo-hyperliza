@@ -570,21 +570,21 @@ describe('AgentLiveKit and the audio of other participants', () => {
   });
 
   it('emits no frame of someone while the world has them muted or voice switched off for them, on a track that goes on', async () => {
-    const network: Record<string, any> = {};
+    const network = { enqueue: (_handler: string, _data: unknown) => {} };
     const world = Object.assign(worldOnLk(), { network });
     trackWorldVoice(world);
     const { heard, subscribed } = await listening(world);
-    network.onSnapshot(cooWorldSnapshot({ livekit: { wsUrl: opts.wsUrl, token: 't', levels: { bob: 'disabled' }, muted: new Set(['alice']) } }));
+    network.enqueue('onSnapshot', cooWorldSnapshot({ livekit: { wsUrl: opts.wsUrl, token: 't', levels: { bob: 'disabled' }, muted: new Set(['alice']) } }));
     const frame = (n: number) => ({ data: new Int16Array([n]) });
     const said = async (identity: string) => {
       heard.length = 0;
       await subscribed({ kind: 1, sid: `TR_${identity}`, async *frames() {
         yield frame(1);
-        network.onMute({ playerId: 'alice', muted: false });
-        network.onLiveKitLevel({ playerId: 'bob', level: null });
+        network.enqueue('onMute', { playerId: 'alice', muted: false });
+        network.enqueue('onLiveKitLevel', { playerId: 'bob', level: null });
         yield frame(2);
-        network.onMute({ playerId: 'alice', muted: true });
-        network.onLiveKitLevel({ playerId: 'bob', level: 'disabled' });
+        network.enqueue('onMute', { playerId: 'alice', muted: true });
+        network.enqueue('onLiveKitLevel', { playerId: 'bob', level: 'disabled' });
         yield frame(3);
       } }, {}, { identity });
       return heard.map(({ buffer }) => buffer.readInt16LE(0));

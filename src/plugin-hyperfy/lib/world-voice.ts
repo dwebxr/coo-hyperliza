@@ -1,31 +1,33 @@
 /**
  * Whose voice the connected world lets be heard, as its server says: who is muted, the voice level
- * of a player who has one of their own, and the world's default level. Fed from the world.network
- * handlers the server's packets are dispatched to (snapshot, settingsModified, mute, liveKitLevel),
- * per connection, like lib/world-identity.ts. The bundled engine keeps none of it.
+ * of a player who has one of their own, and the world's default level. Kept per connection and
+ * independently of the engine, from the packets the world's server sends (snapshot,
+ * settingsModified, mute, liveKitLevel, entityRemoved), as each is received: the engine hands them
+ * out only at its next tick.
  *
- * coo-world (src/core/systems/ServerLiveKit.js, ClientLiveKit.js) leaves carrying both out to the
- * clients that listen. A mute outlives the player's leaving; a level of null puts the player back
- * on the world's default. A world that says nothing about voice mutes nobody.
+ * coo-world: src/core/systems/ServerLiveKit.js and ClientLiveKit.js. A mute outlives the player's
+ * leaving, a level does not; a level of null puts the player back on the world's default. A world
+ * that says nothing about voice mutes nobody.
  */
 
 type Data = Record<string, unknown>;
-type Handler = (data: unknown) => unknown;
 
-/** The level at which nobody hears the player; the others (spatial, global) differ only in how */
-const OFF = 'disabled';
+/** At 'disabled' nobody hears the player; the other two differ only in how they are heard */
+const LEVELS = ['disabled', 'spatial', 'global'] as const;
+type Level = (typeof LEVELS)[number];
+const isLevel = (value: unknown): value is Level => LEVELS.includes(value as Level);
 
 const isData = (value: unknown): value is Data => !!value && typeof value === 'object' && !Array.isArray(value);
 
 export class WorldVoice {
-  private defaultLevel: unknown;
-  private levels = new Map<string, string>();
-  private muted = new Set<string>();
+  private defaultLevel: Level | undefined;
+  private levels = new Map<string, Level>();
+  private muted = new Set<unknown>();
   private readonly listeners = new Set<() => void>();
 
   /** Whether what this player says may be listened to now. */
   hears(playerId: string): boolean {
-    return !this.muted.has(playerId) && (this.levels.get(playerId) ?? this.defaultLevel) !== OFF;
+    return !this.muted.has(playerId) && (this.levels.get(playerId) ?? this.defaultLevel) !== 'disabled';
   }
 
   /** Calls `listener` after every packet that may have changed the answer of hears(). */
@@ -34,58 +36,57 @@ export class WorldVoice {
     return () => void this.listeners.delete(listener);
   }
 
-  onSnapshot(data: unknown): void {
-    if (!isData(data)) return;
-    this.defaultLevel = isData(data.settings) ? data.settings.voice : undefined;
-    const voice = isData(data.livekit) ? data.livekit : {};
-    this.levels = new Map(Object.entries(isData(voice.levels) ? voice.levels : {}).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
-    this.muted = new Set(voice.muted instanceof Set || Array.isArray(voice.muted) ? voice.muted : []);
-    this.changed();
-  }
-
-  onSettingsModified(data: unknown): void {
-    if (!isData(data) || data.key !== 'voice') return;
-    this.defaultLevel = data.value;
-    this.changed();
-  }
-
-  onMute(data: unknown): void {
-    if (!isData(data) || typeof data.playerId !== 'string' || typeof data.muted !== 'boolean') return;
-    if (data.muted) this.muted.add(data.playerId);
-    else this.muted.delete(data.playerId);
-    this.changed();
-  }
-
-  onLiveKitLevel(data: unknown): void {
-    if (!isData(data) || typeof data.playerId !== 'string') return;
-    if (typeof data.level === 'string') this.levels.set(data.playerId, data.level);
-    else this.levels.delete(data.playerId);
-    this.changed();
-  }
-
-  private changed(): void {
-    for (const listener of this.listeners) listener();
+  /** One packet of the world's server, by the name of the handler the engine will give it to. Anything malformed changes nothing. */
+  receive(handler: string, data: unknown): void {
+    if (handler === 'onEntityRemoved') {
+      if (typeof data !== 'string' || !this.levels.delete(data)) return;
+    } else if (!isData(data)) {
+      return;
+    } else if (handler === 'onSnapshot') {
+      const voice = isData(data.livekit) ? data.livekit : {};
+      this.defaultLevel = isData(data.settings) && isLevel(data.settings.voice) ? data.settings.voice : undefined;
+      this.levels = new Map(Object.entries(isData(voice.levels) ? voice.levels : {}).filter((entry): entry is [string, Level] => isLevel(entry[1])));
+      this.muted = new Set(voice.muted instanceof Set ? voice.muted : []);
+    } else if (handler === 'onSettingsModified') {
+      if (data.key !== 'voice' || !isLevel(data.value)) return;
+      this.defaultLevel = data.value;
+    } else if (handler === 'onMute') {
+      if (typeof data.playerId !== 'string' || typeof data.muted !== 'boolean') return;
+      if (data.muted) this.muted.add(data.playerId);
+      else this.muted.delete(data.playerId);
+    } else if (handler === 'onLiveKitLevel') {
+      if (typeof data.playerId !== 'string') return;
+      if (isLevel(data.level)) this.levels.set(data.playerId, data.level);
+      else if (data.level === null) this.levels.delete(data.playerId);
+      else return;
+    } else {
+      return;
+    }
+    for (const listener of this.listeners) {
+      try {
+        listener();
+      } catch (error) {
+        console.error(`[Voice] A listener for the world's voice settings failed: ${error instanceof Error ? error.message : String(error)}`);
+      }
+    }
   }
 }
 
 const voices = new WeakMap<object, WorldVoice>();
-const FEEDS = ['onSnapshot', 'onSettingsModified', 'onMute', 'onLiveKitLevel'] as const;
 
 /**
- * Starts recording the world's voice settings from its network packets. Call before world.init(),
- * on a fresh world. Each handler is wrapped, and the engine's own, where it has one, runs after:
- * the snapshot's mutes are known before the engine joins the voice room.
+ * Starts recording the world's voice settings. Call before world.init(), on a fresh world: every
+ * packet is read as it is put into the engine's queue (network.enqueue, lib/world-protocol.ts
+ * onPacket), and dispatched by the engine as before.
  */
-export function trackWorldVoice(world: { network: Record<string, unknown> }): WorldVoice {
+export function trackWorldVoice(world: { network: { enqueue(handler: string, data: unknown): unknown } }): WorldVoice {
   const voice = new WorldVoice();
   const network = world.network;
-  for (const handler of FEEDS) {
-    const previous = network[handler] as Handler | undefined;
-    network[handler] = function (this: unknown, data: unknown) {
-      voice[handler](data);
-      return previous?.call(network, data);
-    };
-  }
+  const enqueue = network.enqueue;
+  network.enqueue = (handler, data) => {
+    voice.receive(handler, data);
+    return enqueue.call(network, handler, data);
+  };
   voices.set(world, voice);
   return voice;
 }
