@@ -2,10 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { closeServers, startServer } from './test-support/net';
 import { inspect } from 'node:util';
 
-const { TOKEN } = vi.hoisted(() => ({ TOKEN: 'test-protocol-session-token' }));
+const { TOKEN, saved } = vi.hoisted(() => ({ TOKEN: 'test-protocol-session-token', saved: new Map<string, unknown>() }));
 // Never read the agent's saved session during connection tests.
 vi.mock('./hyperfy/src/core/storage.js', () => ({
-  storage: { get: (key: string) => key === 'authToken' ? TOKEN : null, set: () => {}, remove: () => {} },
+  storage: { get: (key: string) => saved.get(key) ?? null, set: (key: string, value: unknown) => void saved.set(key, value), remove: (key: string) => void saved.delete(key) },
 }));
 
 // Chromium is not needed to exercise the connection lifecycle.
@@ -91,6 +91,7 @@ describe('HyperfyService connection lifecycle (offline)', () => {
   });
 
   it('installs the world protocol before init and safely defers an outdated disconnect', async () => {
+    saved.set('authTokens', { 'https://world.test': TOKEN, 'https://other.test': 'token-of-another-world' });
     vi.stubEnv('HYPERFY_SCENE_EDITS', 'everyone');
     const logs = (['log', 'warn', 'error', 'info', 'debug'] as const)
       .map((method) => vi.spyOn(console, method).mockImplementation(() => {}));
@@ -177,7 +178,9 @@ describe('HyperfyService connection lifecycle (offline)', () => {
   it.each([
     ['play.example.com/ws', 'WS_URL is not a valid URL'],
     ['   ', 'WS_URL is set but blank'],
-  ])('start() with WS_URL=%j logs why and never connects (not even to the default world) or retries', async (wsUrl, reason) => {
+    ['', 'WS_URL is not set'],
+    [undefined, 'WS_URL is not set'],
+  ])('start() with WS_URL=%j logs why and never connects to any world or retries', async (wsUrl, reason) => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {});
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.stubEnv('WS_URL', wsUrl);
@@ -194,6 +197,26 @@ describe('HyperfyService connection lifecycle (offline)', () => {
       expect(controller.isPending).toBe(false);
       expect(WebSocketSpy).not.toHaveBeenCalled();
       expect(errors.mock.calls.flat().join(' ')).toContain(reason);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it.each([
+    ['ws://127.0.0.1:9/ws', 'http://127.0.0.1:9'],
+    ['', 'https://chill.hyperfy.xyz'],
+    ['ftp://not-a-world', null],
+  ])('start() with WS_URL=%j files the token an earlier version saved under %s', async (wsUrl, origin) => {
+    for (const method of ['error', 'info', 'log', 'warn'] as const) vi.spyOn(console, method).mockImplementation(() => {});
+    saved.clear();
+    saved.set('authToken', TOKEN);
+    vi.stubEnv('WS_URL', wsUrl);
+    vi.stubEnv('HYPERFY_WORLD_SCRIPTS', undefined);
+    vi.stubGlobal('WebSocket', vi.fn(() => { throw new Error('no socket in this test'); }));
+    const { runtime } = createRuntime();
+    try {
+      service = await HyperfyService.start(runtime);
+      expect(saved.get('authTokens')).toEqual(origin ? { [origin]: TOKEN } : undefined);
     } finally {
       vi.unstubAllEnvs();
     }

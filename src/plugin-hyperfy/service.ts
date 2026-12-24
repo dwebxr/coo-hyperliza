@@ -10,11 +10,12 @@ import { PuppeteerManager } from './managers/puppeteer-manager.js'
 import { ReconnectController } from './lib/reconnect'
 import { PROTOCOL_VERSION } from './lib/world-protocol'
 import { takeTipWalletAccount } from './lib/tip-wallet'
-import { resolveWorldWsUrl } from './lib/world-url'
+import { earlierSessionOrigin, resolveWorldWsUrl } from './lib/world-url'
 import { resolveWorldScriptsMode, surviveUnhandledRejections } from './lib/script-sandbox'
 import { activateWorldScripts } from './lib/script-api'
 import { describeUrl } from './lib/log-url'
 import { currentTurn } from './lib/turn-context'
+import { sessionTokens } from './session/create-agent-world'
 import { ConnectionSession, sessionOfTurn } from './session/connection-session'
 import { type HyperfyDisconnectedPayload, hyperfyEventType } from './events'
 
@@ -84,6 +85,9 @@ export class HyperfyService extends Service {
     takeTipWalletAccount()
     const service = new HyperfyService(runtime)
     service.worldScriptsSandboxed = await HyperfyService.prepareWorldScripts()
+    // Once, on the first start of a version that keeps a session token per world
+    const earlierOrigin = earlierSessionOrigin(process.env.WS_URL)
+    if (earlierOrigin) sessionTokens.takeOver(earlierOrigin)
     let wsUrl: string
     try {
       wsUrl = resolveWorldWsUrl(process.env.WS_URL)
@@ -92,7 +96,7 @@ export class HyperfyService extends Service {
       console.error(`[Hyperfy] ${error.message}. Not connecting to any world.`)
       return service
     }
-    console.info(`Attempting automatic connection to default Hyperfy URL: ${describeUrl(wsUrl)}`)
+    console.info(`Attempting automatic connection to WS_URL: ${describeUrl(wsUrl)}`)
     const defaultWorldId = createUniqueUuid(runtime, runtime.agentId + '-default-hyperfy') as UUID
 
     service
@@ -138,7 +142,7 @@ export class HyperfyService extends Service {
 
   /**
    * Connects to a Hyperfy world. Concurrent calls share the in-flight attempt.
-   * Note: the auth token comes from localstorage.json (ClientNetwork ignores initialAuthToken).
+   * Note: the auth token comes from localstorage.json (lib/session-tokens.ts; ClientNetwork ignores initialAuthToken).
    */
   connect(config: ConnectConfig): Promise<void> {
     if (!this.connectPromise) {

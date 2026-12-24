@@ -1,19 +1,16 @@
 import net from 'node:net';
 import { describeUrl } from './log-url';
 
-/** The world the agent joins when WS_URL is unset or empty. */
-export const DEFAULT_WORLD_WS_URL = 'wss://chill.hyperfy.xyz/ws';
-
 /** Schemes the world socket accepts (the WebSocket constructor maps http(s) to ws(s)). */
 export const WORLD_URL_PROTOCOLS: readonly string[] = ['ws:', 'wss:', 'http:', 'https:'];
 
 /**
- * The world's WebSocket URL from WS_URL: the default when unset or empty, otherwise the trimmed
- * value. Throws when it is only whitespace (a value was set, so it is not taken as unset) or not an
- * absolute URL with one of WORLD_URL_PROTOCOLS.
+ * The world's WebSocket URL from WS_URL, trimmed. Throws when it is unset, empty or blank (there is
+ * no default world: the operator names the one to join) or not an absolute URL with one of
+ * WORLD_URL_PROTOCOLS.
  */
 export function resolveWorldWsUrl(raw: string | undefined): string {
-  if (raw === undefined || raw === '') return DEFAULT_WORLD_WS_URL;
+  if (raw === undefined || raw === '') throw new Error('WS_URL is not set (the WebSocket URL of the world to join, for example wss://your-world.example/ws)');
   const value = raw.trim();
   if (!value) throw new Error('WS_URL is set but blank');
   let url: URL;
@@ -69,4 +66,24 @@ export function sessionTokenProblem(url: URL): string | null {
   const family = net.isIP(host);
   if (host === 'localhost' || (family !== 0 && LOCAL_ADDRESSES.check(host, family === 6 ? 'ipv6' : 'ipv4'))) return null;
   return `${url.protocol}//${url.host} is not encrypted and is not a loopback or private address`;
+}
+
+/** The world an agent without WS_URL joined in earlier versions. Never connected to for that any more. */
+const FORMER_DEFAULT_ORIGIN = 'https://chill.hyperfy.xyz';
+
+/**
+ * The origin of the world an earlier version, which kept a single session token, had it from, by
+ * the WS_URL it ran with (lib/session-tokens.ts): the former default world without one, and null
+ * for a WS_URL it did not connect with either. A world the token may not be sent to never had it on
+ * this connection: it is kept for the same host reached encrypted.
+ */
+export function earlierSessionOrigin(raw: string | undefined): string | null {
+  if (raw === undefined || raw === '') return FORMER_DEFAULT_ORIGIN;
+  let url: URL;
+  try {
+    url = new URL(resolveWorldWsUrl(raw));
+  } catch {
+    return null;
+  }
+  return sessionTokenProblem(url) ? new URL(`https://${url.host}`).origin : worldHttpOrigin(url.href);
 }

@@ -1,6 +1,6 @@
 import { hashFileBuffer, resolveUrl } from '../utils';
 import { describeUrl } from './log-url';
-import { type NetPolicy, onWorldOrigin, SafeFetchError, toResponse, worldNet } from './net-policy';
+import { type NetPolicy, SafeFetchError, toResponse, worldNet } from './net-policy';
 
 /**
  * Asset uploads that work with the world's upload rules.
@@ -10,9 +10,9 @@ import { type NetPolicy, onWorldOrigin, SafeFetchError, toResponse, worldNet } f
  * in the world settings). The engine's ClientNetwork.upload does neither: it sends no token and
  * ignores the response, so session/create-agent-world.ts installs uploadAsset in its place.
  *
- * The token goes to the world's own origin only (the one WS_URL names; for a loopback world, any
- * loopback spelling of it: net-policy.ts onWorldOrigin): the API URL arrives from the world, and
- * one on any other origin is refused before anything is sent. A redirect is not
+ * The token goes to the world's own origin only, exactly the one WS_URL names and the token is saved
+ * for (lib/session-tokens.ts), without the allowance downloads have for the other spellings of
+ * loopback: the API URL arrives from the world, and one on any other origin is refused before anything is sent. A redirect is not
  * followed either, wherever it points. Like every request for a world, these go through the
  * network policy (lib/net-policy.ts) and so never through an HTTP(S)_PROXY, which the runtime's
  * own fetch would use. The world's assets URL gets no token: looking a file up there is an
@@ -100,7 +100,7 @@ const shownOrigin = (url: string): string => {
  */
 export function apiUrlProblem(apiUrl: string, worldOrigin: string | null): string | null {
   const origin = originOf(apiUrl);
-  if (origin !== null && origin !== 'null' && onWorldOrigin(apiUrl, worldOrigin)) {
+  if (origin !== null && origin !== 'null' && origin === worldOrigin) {
     const { username, password } = new URL(apiUrl);
     return username || password ? "the world's API URL carries a user name or password, and the session token is not sent with one" : null;
   }

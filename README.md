@@ -79,7 +79,7 @@ SECRET_SALT=another-long-random-string
 ```
 
 > [!IMPORTANT]
-> - `localstorage.json` holds the agent's Hyperfy auth token. Never commit it, and never paste logs that contain it.
+> - `localstorage.json` holds the agent's Hyperfy auth tokens. Never commit it, and never paste logs that contain it.
 > - Whoever may use the elizaOS web UI / API can read and rewrite `.env` and control the agent. Keep `SERVER_HOST=127.0.0.1`, `ELIZA_SERVER_AUTH_TOKEN`, `SERVER_API_KEY` (the same token) and `SENTRY_DSN=off` in `.env`, and set your own `SECRET_SALT`. Coo sets safe defaults when the elizaOS CLI loads this project, but a start that does not load it (`elizaos start --character <file>`, a failed build) is protected by `.env` alone.
 >
 > The whole of it is in [Security](docs/security.md).
@@ -163,7 +163,7 @@ Everything is set in `.env`; `.env.example` has the variables with a comment eac
 | [Setup Notes](docs/setup.md) | The database, dependencies, Chromium, ffmpeg, and what the build does |
 | [Configuration](docs/configuration.md) | Voice, models and aliases |
 | [Cost Controls and Usage Limits](docs/cost-controls.md) | Autonomous behavior, the limits and how they hold, output caps, usage reports |
-| [Security](docs/security.md) | The session token, the elizaOS web UI / API, error reports, stored secrets |
+| [Security](docs/security.md) | The session tokens, the elizaOS web UI / API, error reports, stored secrets |
 | [Who Can Ask for What](docs/authorization.md) | Scene edits, operators, what autonomous steps may do, what counts as conversation |
 | [World App Scripts](docs/world-scripts.md) | `off` and `sandboxed`, what a sandboxed script gets, and what the sandbox does not do |
 | [What the Agent Downloads](docs/downloads.md) | The network policy, uploads, the render page's limits, the model filter, asset memory |

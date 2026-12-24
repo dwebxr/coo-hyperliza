@@ -409,7 +409,7 @@ async function smoke(mode, { locked = false, badLimit = false, pglite = false } 
     await waitFor('the Hyperfy service log lines', () => scriptsLine.test(logText()) && /\[Hyperfy Reconnect\] Next attempt in \d+s/.test(logText()));
     check(mode === 'sandboxed' ? 'the sandbox self-test line is logged' : 'the "world scripts are off" line is logged', scriptsLine.test(logText()), (logText().match(scriptsLine) ?? [''])[0]);
     if (mode === 'sandboxed') check('the service says scripts run sandboxed', /World scripts run sandboxed/.test(logText()));
-    check('the Hyperfy connect attempt is logged', logText().includes('Attempting automatic connection to default Hyperfy URL: ws://127.0.0.1:9'));
+    check('the Hyperfy connect attempt is logged', logText().includes('Attempting automatic connection to WS_URL: ws://127.0.0.1:9'));
     check('the reconnect schedule is logged', /\[Hyperfy Reconnect\] Next attempt in \d+s/.test(logText()), (logText().match(/\[Hyperfy Reconnect\] Next attempt in \d+s/) ?? [''])[0]);
     // world.init() resolves only once the engine's physics started: PhysX, whose .wasm the engine's
     // glue code (bundled into dist/index.js) reads from next to it. Without the file the connection

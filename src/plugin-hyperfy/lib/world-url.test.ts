@@ -1,13 +1,12 @@
 import { describe, expect, it } from 'vitest';
-import { DEFAULT_WORLD_WS_URL, resolveWorldWsUrl } from './world-url';
+import { earlierSessionOrigin, resolveWorldWsUrl } from './world-url';
 
 describe('resolveWorldWsUrl', () => {
-  it('uses the default world only when WS_URL is unset or empty', () => {
-    expect(resolveWorldWsUrl(undefined)).toBe(DEFAULT_WORLD_WS_URL);
-    expect(resolveWorldWsUrl('')).toBe(DEFAULT_WORLD_WS_URL);
+  it.each([undefined, ''])('names no world when WS_URL is %j: the operator says which one to join', (raw) => {
+    expect(() => resolveWorldWsUrl(raw)).toThrow('WS_URL is not set');
   });
 
-  it('refuses a WS_URL that is set but only whitespace, instead of falling back to the default world', () => {
+  it('refuses a WS_URL that is set but only whitespace', () => {
     expect(() => resolveWorldWsUrl('   ')).toThrow('WS_URL is set but blank');
     expect(() => resolveWorldWsUrl('\t\n')).toThrow('WS_URL is set but blank');
   });
@@ -23,5 +22,24 @@ describe('resolveWorldWsUrl', () => {
     expect(() => resolveWorldWsUrl('play.example.com/ws')).toThrow(/not a valid URL/);
     expect(() => resolveWorldWsUrl('ftp://play.example.com/ws')).toThrow(/must start with ws:\/\/.*not ftp:\/\//);
     expect(() => resolveWorldWsUrl('localhost:3000/ws')).toThrow(/must start with/);
+  });
+});
+
+describe('earlierSessionOrigin', () => {
+  it.each([
+    ['wss://World.Test:443/ws?x=1', 'https://world.test'],
+    ['ws://localhost:3000/ws', 'http://localhost:3000'],
+    ['ws://10.0.0.5/ws', 'http://10.0.0.5'],
+    // Never sent there, nor saved from there: kept for the same host once it is reached encrypted
+    ['ws://world.test/ws', 'https://world.test'],
+    ['http://world.test:3000/ws', 'https://world.test:3000'],
+    // The world an agent without WS_URL joined
+    [undefined, 'https://chill.hyperfy.xyz'],
+    ['', 'https://chill.hyperfy.xyz'],
+    ['   ', null],
+    ['ftp://world.test', null],
+    ['world.test/ws', null],
+  ])('for WS_URL %j is %s', (raw, origin) => {
+    expect(earlierSessionOrigin(raw)).toBe(origin);
   });
 });

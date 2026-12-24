@@ -8,6 +8,7 @@ import { AgentActions } from '../systems/actions.js'
 import { type UploadOptions, uploadAsset, worldEndpointProblems } from '../lib/asset-upload'
 import { NetPolicy, installWorldNet } from '../lib/net-policy'
 import { createScriptNetwork } from '../lib/script-network'
+import { type EngineStorage, SessionTokens } from '../lib/session-tokens'
 import { type WorldProtocol, adaptToWorldProtocol } from '../lib/world-protocol'
 import { worldHttpOrigin } from '../lib/world-url'
 import { installWorldChat } from '../lib/world-chat'
@@ -17,7 +18,9 @@ import { describeSceneEditsMode, readSceneEditsMode } from '../lib/authorization
 import { createWorldScripts } from '../lib/script-api'
 
 // The engine's key-value store: localstorage.json next to the engine's own files
-const engine = engineStorage as { storage: { get(key: string): string | null } }
+const engine = engineStorage as { storage: EngineStorage }
+/** The agent's saved session in each world */
+export const sessionTokens = new SessionTokens(engine.storage)
 
 /** How long the engine's physics may take to start. PhysX is one WebAssembly module: well under a second. */
 export const PHYSICS_INIT_TIMEOUT_MS = 30_000
@@ -65,7 +68,7 @@ export function createAgentWorld({ wsUrl, sandboxedScripts }: { wsUrl: string; s
   const world: any = createNodeClientWorld()
 
   // The engine's packet table, encoding and socket URL predate the world's protocol version
-  const protocol = adaptToWorldProtocol(world.network, () => engine.storage.get('authToken'))
+  const protocol = adaptToWorldProtocol(world.network, sessionTokens)
   // Ranks and account ids as the world's server reports them (lib/authorization.ts reads them)
   trackWorldIdentity(world)
   // Who is muted or has voice switched off (systems/liveKit.ts and managers/voice-manager.ts read it)
@@ -139,7 +142,7 @@ export function createAgentWorld({ wsUrl, sandboxedScripts }: { wsUrl: string; s
     net,
     async init(authToken?: string) {
       if (typeof world.init !== 'function') throw new Error('world.init is not a function')
-      // The auth token comes from localstorage.json (ClientNetwork ignores initialAuthToken)
+      // The auth token comes from localstorage.json (lib/session-tokens.ts; ClientNetwork ignores initialAuthToken)
       await world.init({ wsUrl, viewport: mockElement, ui: mockElement, initialAuthToken: authToken })
     },
   }

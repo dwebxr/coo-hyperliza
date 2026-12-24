@@ -652,7 +652,7 @@ describe('BuildManager and packets the world would drop', () => {
     const frames: Uint8Array[] = [];
     const network = ctx.world.network;
     Object.assign(network, { queue: [], onClose: () => {}, flush: () => {}, ws: { send: (frame: Uint8Array) => void frames.push(frame) } });
-    adaptToWorldProtocol(network, () => null);
+    adaptToWorldProtocol(network, { get: () => null, save: () => {}, engineValue: () => null });
     // As the engine's Blueprints.add and Entities.add do for a local change
     ctx.world.blueprints.add = vi.fn((data: unknown, local?: boolean) => void (local && network.send('blueprintAdded', data)));
     ctx.world.entities.add = vi.fn((data: unknown, local?: boolean) => (local && network.send('entityAdded', data), ctx.app));
