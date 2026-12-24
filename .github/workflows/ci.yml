@@ -52,6 +52,6 @@ jobs:
         run: |
           commit=$(node -p "require('./src/plugin-hyperfy/test-support/coo-world-contract.json').commit")
           git clone -q --filter=blob:none --no-checkout --single-branch --branch main https://github.com/dwebxr/coo-world.git "$RUNNER_TEMP/coo-world"
-          git -C "$RUNNER_TEMP/coo-world" merge-base --is-ancestor "$commit" origin/main
+          git -C "$RUNNER_TEMP/coo-world" merge-base --is-ancestor "$commit" origin/main || { echo "The commit of the contract file is not in coo-world's main"; exit 1; }
           git -C "$RUNNER_TEMP/coo-world" checkout -q --detach "$commit"
           bun run world-contract --world "$RUNNER_TEMP/coo-world"

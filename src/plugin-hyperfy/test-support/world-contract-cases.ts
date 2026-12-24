@@ -171,7 +171,7 @@ export const PACKETS: Record<string, [name: string, data: unknown]> = Object.fro
   })
 );
 
-/** An outcome as the contract file keeps it: a long value by its digest alone, undefined, NaN and Infinity (which JSON drops) as text. */
+/** An outcome as the contract file keeps it: a long value by its digest alone, undefined, NaN and Infinity (which JSON does not keep) as text. */
 export function outcome(value: unknown): unknown {
   const sorted = (_key: string, item: unknown) =>
     item === undefined || (typeof item === 'number' && !Number.isFinite(item)) ? `<${item}>` : item && typeof item === 'object' && !Array.isArray(item) ? Object.fromEntries(Object.entries(item).sort(([a], [b]) => (a < b ? -1 : 1))) : item;
