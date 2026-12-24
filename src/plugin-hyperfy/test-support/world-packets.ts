@@ -73,9 +73,9 @@ export function cooWorldChat(id: string, fromId: string, from: string, body: str
   return { id, kind: 'player' as const, from, fromId, body, createdAt };
 }
 
-/** A tip announcement as coo-world sends it (src/server/network/tips.js): of kind 'tip', no sender. */
+/** A tip announcement as coo-world sends it (src/server/network/tips.js): of kind 'tip'. The public one goes through its Chat.add, which leaves the empty sender out. */
 export function worldNotice(id: string, body: string, createdAt = new Date().toISOString()) {
-  return { id, kind: 'tip' as const, from: null, fromId: null, body, createdAt };
+  return { id, kind: 'tip' as const, body, createdAt };
 }
 
 /** A script's line as coo-world relays it from a visitor's connection (ServerNetwork.js onAppChat): of kind 'app', no sender, `via`. */

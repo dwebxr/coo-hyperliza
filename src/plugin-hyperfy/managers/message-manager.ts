@@ -73,8 +73,8 @@ export class MessageManager {
       console.info(`[Chat Received] From: ${senderName}, ID: ${msg.id}, Body: "${messageBody}"`)
 
       // Of the messages without a sender only a tip announcement is acted on, and the world says
-      // which one that is (kind 'tip'), not the text. coo-world sets fromId and kind itself; on a
-      // server that relays chat as clients wrote it neither says much, so it counts only once
+      // which one that is (kind 'tip'), not the text. coo-world sets fromId and kind itself; a
+      // server that relays chat as clients wrote it does not, so an announcement counts only once
       // this connection's tip wallet has been signed in and shown as receiving tips, and only when
       // the message object is one the world's server sent on this connection. Nothing is checked
       // on chain: such a world can still announce a tip that did not happen.

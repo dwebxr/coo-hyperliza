@@ -128,6 +128,9 @@ export const CHAT_NEWCOMER_TOKENS = 1;
 // At most one line per kind of drop in this time; the line carries the count since the last one
 export const CHAT_DROP_LOG_INTERVAL_MS = 10_000;
 
+/** Whether a message can become a turn: a player sent it, or the world says it is a tip announcement. */
+export const isForTheAgent = (msg: Pick<ReceivedChatMessage, 'fromId' | 'kind'>): boolean => msg.fromId !== null || msg.kind === 'tip';
+
 /** One turn of the queue. */
 export interface ChatTurn {
   /** Fires when the turn outlives its slot, or the intake stops while it runs: the turn may no longer act. */
@@ -243,7 +246,7 @@ export class ChatIntake {
    */
   accept(msg: ReceivedChatMessage, handle?: ChatHandler): ChatAdmission {
     if (this.#stopped) return 'stopped';
-    if (msg.fromId === null && msg.kind !== 'tip') {
+    if (!isForTheAgent(msg)) {
       this.#stats.notForAgent++;
       return 'not-for-the-agent';
     }

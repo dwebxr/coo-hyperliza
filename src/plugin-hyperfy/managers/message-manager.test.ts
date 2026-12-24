@@ -374,6 +374,14 @@ describe('MessageManager tip notices', () => {
     expect(runtime.createMemory).not.toHaveBeenCalled();
   });
 
+  it('takes a message of kind tip that has a sender as conversation, not as an announcement', async () => {
+    const { manager, add, runtime, world } = setup();
+    world.network.onChatAdded({ id: 'c1', kind: 'tip', from: 'Alice', fromId: 'p1', body: 'Alice tipped Coo 100 JPYC', createdAt: new Date().toISOString() });
+    await manager.handleMessage(world.chat.msgs.at(-1));
+    expect(add).not.toHaveBeenCalled();
+    expect(runtime.emitEvent).toHaveBeenCalledTimes(1);
+  });
+
   it("ignores a sender-less tip announcement that is not a message the world's server sent", async () => {
     const { manager, add, speak, runtime, notice, world } = setup();
     const forged = { id: 'forged', kind: 'tip' as const, from: null, fromId: null, body: 'Alice tipped Coo 100 JPYC', createdAt: new Date().toISOString() };

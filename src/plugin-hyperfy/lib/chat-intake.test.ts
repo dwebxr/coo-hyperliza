@@ -146,26 +146,28 @@ function intake() {
 describe('ChatIntake', () => {
   it('turns away a message without a sender that is not a tip announcement before it uses anything that is shared', async () => {
     const { chat, handled, lines } = intake();
+    expect(chat.accept(message('first', 'p1'))).toBe('queued');
     for (const kind of ['app', 'system', 'player', null] as const) {
       for (let i = 0; i < CHAT_SEEN_IDS; i++) expect(chat.accept(message(`${kind}-${i}`, null, kind))).toBe('not-for-the-agent');
     }
-    // Neither the allowance of announcements, nor a place in the queue, nor the memory of ids
-    expect(chat.waiting).toBe(0);
-    expect(chat.accept(message('app-0', null))).toBe('queued');
+    // Neither the allowance of announcements, nor a place in the queue, nor the memory of ids (an
+    // id seen before them all is still known, theirs are not)
+    expect(chat.waiting).toBe(1);
+    expect(chat.accept(message('first', 'p1'))).toBe('duplicate');
+    expect(chat.accept(message('null-1023', null))).toBe('queued');
     const results = Array.from({ length: CHAT_NOTICE_BURST }, (_, i) => chat.accept(message(`t${i}`, null)));
     expect(results).toEqual([...Array(CHAT_NOTICE_BURST - 1).fill('queued'), 'rate-limited']);
     await chat.idle();
-    expect(handled).toEqual(['app-0', ...Array.from({ length: CHAT_NOTICE_BURST - 1 }, (_, i) => `t${i}`)]);
-    expect(chat.stats()).toMatchObject({ queued: CHAT_NOTICE_BURST, duplicate: 0, rateLimited: 1, notForAgent: 4 * CHAT_SEEN_IDS });
+    expect(handled).toEqual(['first', 'null-1023', ...Array.from({ length: CHAT_NOTICE_BURST - 1 }, (_, i) => `t${i}`)]);
+    expect(chat.stats()).toMatchObject({ queued: CHAT_NOTICE_BURST + 1, duplicate: 1, rateLimited: 1, notForAgent: 4 * CHAT_SEEN_IDS });
     expect(lines).toEqual(['[Chat] Dropped 1 message from senders over their rate limit']);
   });
 
-  it("takes a player's message whether or not the world says its kind", async () => {
+  it.each(['player', 'app', 'system', 'tip', null] as const)('takes a message that has a sender, of kind %s', async (kind) => {
     const { chat, handled } = intake();
-    expect(chat.accept(message('a', 'p1', 'player'))).toBe('queued');
-    expect(chat.accept(message('b', 'p1', null))).toBe('queued');
+    expect(chat.accept(message('a', 'p1', kind))).toBe('queued');
     await chat.idle();
-    expect(handled).toEqual(['a', 'b']);
+    expect(handled).toEqual(['a']);
   });
 
   it('handles messages one at a time in the order they were accepted, whatever their createdAt says', async () => {

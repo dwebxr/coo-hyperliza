@@ -423,6 +423,14 @@ describe('VoiceManager voice input', () => {
     expect(heard[0]).toMatchObject({ text: 'hello there', speaker: 'p1', turn: { origin: 'voice', requesterId: 'p1', generation: session.generation, live: true } });
   });
 
+  it("queues a transcript as a player's message, with its speaker's id and the kind of one", async () => {
+    const { session, say } = listening();
+    const accept = vi.spyOn(session.conversation, 'accept');
+    say('p1', loud(300));
+    await vi.advanceTimersByTimeAsync(UTTERANCE_PAUSE_MS);
+    expect(accept.mock.calls.map(([msg]) => msg)).toEqual([expect.objectContaining({ fromId: 'p1', kind: 'player', body: 'hello there' })]);
+  });
+
   it('asks speech-to-text nothing for a sound too short to be a word, and counts nothing for it; 100 ms of speech is transcribed', async () => {
     const { say, budget, useModel, heard, requests, state } = listening({ limits: { sttSecondsPerDay: 100 } });
     // 100 ms of 48 kHz 16-bit mono

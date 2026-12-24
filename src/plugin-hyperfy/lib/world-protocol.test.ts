@@ -587,6 +587,25 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
     });
   });
 
+  it("hands the engine a chat message with the world's kind, from each form coo-world sends one in", () => {
+    network.onChatAdded = vi.fn();
+    adaptToWorldProtocol(network, () => TOKEN);
+    network.init({ wsUrl: 'wss://world.test/ws' });
+    const createdAt = '2026-12-24T00:00:00.000Z';
+    // A public announcement (no sender fields), the recipient's own (null ones), an app's line, a player's
+    const packets = [
+      { id: 't1', kind: 'tip', body: 'Alice tipped Coo 1 JPYC', createdAt },
+      { id: 't2', kind: 'tip', from: null, fromId: null, body: '(only you) Alice tipped you 1 JPYC', createdAt },
+      { id: 'a1', kind: 'app', app: 'Sign', from: null, fromId: null, body: 'open', via: { id: 'p1', name: 'Alice' }, createdAt },
+      { id: 'c1', kind: 'player', from: 'Alice', fromId: 'p1', body: 'hi', createdAt },
+    ];
+    for (const packet of packets) socket().dispatch('message', { data: serverPackr.pack([2, packet]) });
+    network.flush();
+    expect(network.onChatAdded.mock.calls.map(([msg]: [unknown]) => msg)).toEqual(
+      packets.map(({ id, kind, body, from = null, fromId = null }) => ({ id, kind, body, from, fromId, createdAt }))
+    );
+  });
+
   it('drops a frame above 8 MB before decoding it, and frames that are not binary, with one line for the burst', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
     adaptToWorldProtocol(network, () => TOKEN);

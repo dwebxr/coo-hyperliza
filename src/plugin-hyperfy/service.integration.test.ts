@@ -732,6 +732,21 @@ describe('HyperfyService chat provenance', () => {
     await s.conversation.idle();
     expect(handled).toEqual(['live']);
   });
+
+  it.each(['before', 'after'])("remembers only the ids of the history that could have been turns (snapshot %s the chat is followed)", async (order) => {
+    const { s, world } = chatService();
+    const handled: string[] = [];
+    s.messages.handleMessage = async (msg: any) => void handled.push(msg.id);
+    if (order === 'after') s.start();
+    const history = [appLine('x1', 'open'), cooWorldChat('x2', 'p1', 'Alice', 'earlier'), worldNotice('x3', 'Alice tipped Coo 1 JPYC')];
+    world.network.onSnapshot({ ...cooWorldSnapshot({ chat: history }), entities: [] });
+    if (order === 'before') s.start();
+    expect(world.chat.msgs.map((m: any) => m.id)).toEqual(['x1', 'x2', 'x3']);
+    for (const id of ['x1', 'x2', 'x3']) world.network.onChatAdded(worldNotice(id, 'Alice tipped Coo 1 JPYC'));
+    await s.conversation.idle();
+    expect(handled).toEqual(['x1']);
+    expect(s.conversation.stats()).toMatchObject({ queued: 1, duplicate: 2 });
+  });
 });
 
 describe('HyperfyService chat intake (the path from a chatAdded packet to a turn)', () => {
