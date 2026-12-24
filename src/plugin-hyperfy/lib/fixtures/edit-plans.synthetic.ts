@@ -1,6 +1,6 @@
 /*
  * SYNTHETIC: plausible answers of the scene-edit planner, written by hand from the planning
- * prompt's own examples (actions/build.ts) and from the plans the existing tests use. They are not
+ * prompt's own examples (actions/scene-edit/plan.ts) and from the plans the existing tests use. They are not
  * recordings of a model. What they pin down: the plan schema (lib/edit-plan.ts) takes every
  * operation that the action ran before the schema existed.
  */

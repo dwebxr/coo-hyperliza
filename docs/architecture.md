@@ -83,6 +83,7 @@ src/
 │   │   ├── environment.ts      # Sky, HDR, sun and fog; the base environment
 │   │   └── loader.ts           # Asset loader
 │   ├── actions/                # goto, use, unuse, stop, walk_randomly, ambient, perception, build, teleport, reply, ignore
+│   │   └── scene-edit/         # The scene edit of build.ts: its plan, the edits, the report
 │   ├── handlers/messageReceivedHandler.ts # One chat or voice turn: simple commands, budget fallback, reply, actions
 │   ├── providers/
 │   │   ├── actions.ts          # Possible response actions
