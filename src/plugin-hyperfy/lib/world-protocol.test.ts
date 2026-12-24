@@ -587,7 +587,7 @@ describe('adaptToWorldProtocol on the engine ClientNetwork', () => {
     });
   });
 
-  it("hands the engine a chat message with the world's kind, from each form coo-world sends one in", () => {
+  it("hands the engine a chat message with the world's kind: tip announcements, a relayed app line, a player's message", () => {
     network.onChatAdded = vi.fn();
     adaptToWorldProtocol(network, () => TOKEN);
     network.init({ wsUrl: 'wss://world.test/ws' });
