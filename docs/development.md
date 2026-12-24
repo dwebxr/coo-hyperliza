@@ -4,6 +4,8 @@
 
 `bun run test` runs the tests (vitest, under Node; they reach nothing but 127.0.0.1) and `bun run typecheck` the type check (`strict`).
 
+On GitHub, `.github/workflows/ci.yml` runs both and the build for every pull request and for `main`, on Node 24. It has read access only, uses no secret, and pins the actions it uses by commit. It does not run the smokes.
+
 ## The Two Smokes
 
 Neither is part of `bun run test`. Both run from a directory outside the repository, start nothing in the repository's own directory (where the CLI would load `.env`), use no real key and send nothing off this machine.
@@ -51,12 +53,13 @@ Some packages are pinned to an exact version in `package.json` because a guard w
 
 ## Dependency Advisories
 
-`bun audit` reports four advisories in installed packages (3 moderate, 1 low). None is in code the running agent executes:
+`bun audit` reports 27 advisories in five installed packages (21 high, 5 moderate, 1 low; 22 of them, all the high ones included, are about `tar`). None is in code the running agent executes:
 
 | Package (advisory) | How it is installed | When its code runs | What would remove it |
 |---|---|---|---|
+| `tar` 7.5.24, 21 high and 1 moderate | Declared by `@elizaos/cli` (`^7.5.1`) | Never: no file of an installed package imports it. What the CLI unpacks itself goes through `tar-fs` and `tar-stream`, which are built into its bundle | tar 8.0.2+, a major version for elizaOS to take, or elizaOS dropping the unused dependency |
 | `esbuild` ≤ 0.24.2, moderate (GHSA-67mh-4wv8-2f99: its development server answers any website) | The 0.18.20 copy under `@elizaos/plugin-sql` > `drizzle-kit` > `@esbuild-kit/*` (the build's own esbuild is 0.28.2, not affected) | Never: nothing starts esbuild's development server, and plugin-sql does not load drizzle-kit at run time | A drizzle-kit without `@esbuild-kit` (upstream) |
-| `glob` 13.0.6, moderate (GHSA-3g3m-2fjr-6pw4) and `minimatch` 10.2.6, moderate (GHSA-g3hv-75wg-m249) | `@elizaos/core` and `@elizaos/cli` > `rimraf` > `glob` | Not on `elizaos start`/`dev`: the CLI's bundled copy is used by `elizaos report generate` (a fixed pattern, no cancellation signal) and `elizaos env reset`; core's Node build does not contain glob | glob 14.0.2+ / minimatch 11.0.1+, a major version for elizaOS to take |
+| `glob` 13.0.7, moderate (GHSA-qxr8-q827-836c) and `minimatch` 10.2.6, 2 moderate (GHSA-g3hv-75wg-m249, GHSA-c859-jr93-m5j4) | `@elizaos/core` and `@elizaos/cli` > `rimraf` > `glob` | Not on `elizaos start`/`dev`: the CLI's bundled copy is used by `elizaos report generate` only (two fixed patterns); core's Node build does not contain glob | glob 14.0.6+ / minimatch 11.0.8+, a major version for elizaOS to take |
 | `elliptic` 6.6.1, low (GHSA-848j-6mx2-7j84) | `@elizaos/core` > `crypto-browserify` | Never under Bun or Node: core uses the runtime's own `crypto` there and falls back to its bundled `crypto-browserify` only in a browser | elizaOS dropping `crypto-browserify` (no fixed elliptic exists) |
 
-No override forces a major version of these onto elizaOS. After any dependency change, run `bun audit` again and compare.
+`ws` is overridden so that every copy `bun.lock` installs is 8.23.4 (`viem` asks for an exact older one); it does not reach the copies vite, vitest, drizzle-kit and `@elizaos/plugin-sql` have built into their own files. No override forces a major version of these onto elizaOS. After any dependency change, run `bun audit` again and compare.

@@ -64,6 +64,7 @@
   },
   "overrides": {
     "simple-git": "4.0.2",
+    "ws": "8.23.4",
     "@elizaos/plugin-openai": "file:./stubs/unused-elizaos-plugin",
     "@elizaos/plugin-ollama": "file:./stubs/unused-elizaos-plugin",
     "basic-ftp": "6.2.3",
