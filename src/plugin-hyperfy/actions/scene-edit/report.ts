@@ -10,7 +10,8 @@ import { TurnCancelled } from '../../lib/turn-context';
 import type { SceneEditRun } from './execute';
 
 const EDIT_ENTITY = EDIT_ENTITY_ACTION;
-// What the summary prompt is told about the edit: this many results, each cut to this length
+// What the summary prompt is told about the edit: this many results, the description or reason of
+// each cut to this length
 const MAX_SUMMARY_LINES = 30;
 const MAX_SUMMARY_LINE_CODE_POINTS = 200;
 const STOPPED_EN = 'I had to stop before finishing those edits.';
@@ -95,7 +96,6 @@ Don't list every action like a log — instead, summarize the overall outcome na
 export interface SceneEditRequest {
   runtime: IAgentRuntime;
   message: Memory;
-  callback: HandlerCallback | undefined;
   japanese: boolean;
   /** Why the requester may no longer have the world edited, or null while they may */
   stillAllowed: () => string | null;
@@ -103,10 +103,11 @@ export interface SceneEditRequest {
   connectionLive: () => boolean;
   /** Posts to world chat at once, while the edit is still allowed */
   postNow: (text: string) => void;
+  closing: ReturnType<typeof closingMessages>;
 }
 
 /** The two ways a scene edit closes: saying what was done, or one neutral line. */
-export function closingMessages({ callback, japanese, stillAllowed }: Pick<SceneEditRequest, 'callback' | 'japanese' | 'stillAllowed'>) {
+export function closingMessages({ callback, japanese, stillAllowed }: { callback: HandlerCallback | undefined } & Pick<SceneEditRequest, 'japanese' | 'stillAllowed'>) {
   // All a requester who may no longer have the world edited is told: nothing about the scene
   const neutral = (): Parameters<HandlerCallback>[0] => ({ thought: 'The edit request ended.', text: japanese ? NO_LONGER_JA : NO_LONGER_EN, actions: [EDIT_ENTITY], source: 'hyperfy' });
   const sayNoLonger = async (reason: string) => {
@@ -127,7 +128,7 @@ export function closingMessages({ callback, japanese, stillAllowed }: Pick<Scene
 /** Says what came of the edit, in the agent's words when a summary can be written, and returns the action's result. */
 export async function reportSceneEdit({ outcomes, descriptions, stopped }: SceneEditRun, request: SceneEditRequest): Promise<ActionResult> {
   const { runtime, message, japanese, stillAllowed, connectionLive, postNow } = request;
-  const { finish, sayNoLonger } = closingMessages(request);
+  const { finish, sayNoLonger } = request.closing;
   // Succeeds only when something ran and nothing failed; plan-skipped entries alone are not a failure
   const executed = outcomes.filter((o) => o.outcome === 'executed').length;
   const skipped = outcomes.filter((o) => o.outcome === 'skipped').length;

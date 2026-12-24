@@ -15,6 +15,7 @@ import { cooWorldSnapshot } from '../test-support/world-packets';
 
 beforeEach(() => {
   vi.stubEnv('HYPERFY_SCENE_EDITS', 'builders');
+  vi.stubEnv('HYPERFY_OPERATOR_IDS', '');
   for (const method of ['info', 'warn', 'error'] as const) vi.spyOn(logger, method).mockImplementation(() => {});
 });
 afterEach(() => {
@@ -42,6 +43,7 @@ async function edit(
     summary = (): unknown => {
       throw new Error('no summary');
     },
+    composed = (_world: ReturnType<typeof worldFromSnapshot>): void => {},
     translate = async (_guard: unknown, target: string): Promise<unknown> => RESULTS[target],
   } = {}
 ) {
@@ -56,6 +58,13 @@ async function edit(
       [ModelType.TEXT_SMALL]: (params: { prompt: string }) => (prompts.push(params.prompt), summary()),
     },
   });
+  // The state compositions the action asks for (core's own come with a provider list)
+  const compose = runtime.composeState.bind(runtime);
+  runtime.composeState = async (...args: Parameters<typeof compose>) => {
+    const state = await compose(...args);
+    if (args.length === 1) composed(world);
+    return state;
+  };
   const started = inChatTurn(world, () => run(runtime, recorded, 'HYPERFY_EDIT_ENTITY', { message: { content: { text: REQUEST[language], source: 'hyperfy' } } }), 'builder-1');
   const said = () => recorded.callbacks.map((content) => content.text);
   return { world, started, said, posted: () => sendMessage.mock.calls.map(([text]) => text), manager, prompts, useModel };
@@ -127,16 +136,46 @@ describe('a scene edit that has to stop while its operations run', () => {
   });
 });
 
+it.each([
+  ['en', "I can't go any further with that request."],
+  ['ja', 'そのご依頼はこれ以上お手伝いできません。'],
+] as const)('tells a requester demoted after the edits one neutral line, and composes no state for a summary (%s)', async (language, text) => {
+  let states = 0;
+  const context = await edit(language, {
+    composed: () => void states++,
+    translate: async () => {
+      context.world.network.onEntityModified({ id: 'builder-1', rank: 0 });
+      return RESULTS.ok;
+    },
+  });
+  expect((await context.started).actionResult.data).toMatchObject({ executed: 1, failed: 0 });
+  // The one for the plan
+  expect(states).toBe(1);
+  expect(context.prompts).toEqual([]);
+  expect(context.said()).toEqual([text]);
+});
+
 describe('a scene edit whose planning ends without a plan to run', () => {
+  /** The next check finds a visitor; every later one the builder they are */
+  const visitorOnce = (world: object) => void vi.spyOn(worldIdentity(world)!, 'effectiveRank').mockReturnValueOnce(0);
+
+  it('ends for a requester found without the right once while the planning state was composed: no model is asked', async () => {
+    const context = await edit('en', { composed: visitorOnce });
+    expect((await context.started).actionResult.error).toBe('stopped: the requester is not a builder in this world');
+    expect(context.useModel).not.toHaveBeenCalled();
+    expect(context.said()).toEqual(["I can't go any further with that request."]);
+  });
+
   it.each([
-    ['en', "I can't go any further with that request."],
-    ['ja', 'そのご依頼はこれ以上お手伝いできません。'],
-  ] as const)('ends for a requester found without the right once, also when they have it again a moment later (%s)', async (language, text) => {
+    ['en', 'an error', "I can't go any further with that request."],
+    ['ja', 'an error', 'そのご依頼はこれ以上お手伝いできません。'],
+    ['en', 'an answer that is no plan', "I can't go any further with that request."],
+  ] as const)('ends for a requester found without the right once, also when they have it again a moment later (%s, after %s)', async (language, answer, text) => {
     const context = await edit(language, {
       plan: () => {
-        // The one check after this call finds a visitor; every later one the builder they are
-        vi.spyOn(worldIdentity(context.world)!, 'effectiveRank').mockReturnValueOnce(0);
-        throw new Error('model down');
+        visitorOnce(context.world);
+        if (answer === 'an error') throw new Error('model down');
+        return { nothing: true };
       },
     });
     const stored = await context.started;
@@ -218,9 +257,14 @@ describe('a scene edit that cannot begin', () => {
   });
 
   it('is not offered to the model without a connection, or in a world without controls', async () => {
-    for (const service of [null, connectedService({})]) {
-      const { runtime } = createRuntime({ service });
-      expect(await hyperfyEditEntityAction.validate(runtime, {} as never, {} as never)).toBe(false);
-    }
+    const offered = (controls: boolean, connected = true) => {
+      // Asked by a builder in chat, so nothing else speaks against it
+      const world = worldFromSnapshot(cooWorldSnapshot({ players: [{ id: 'builder-1', name: 'Bob', rank: 1 }] }), controls ? { controls: {} } : {});
+      const { runtime } = createRuntime({ service: connected ? connectedService(world) : null });
+      return inChatTurn(world, () => hyperfyEditEntityAction.validate(runtime, {} as never, {} as never), 'builder-1');
+    };
+    expect(await offered(true)).toBe(true);
+    expect(await offered(false)).toBe(false);
+    expect(await offered(true, false)).toBe(false);
   });
 });

@@ -112,8 +112,9 @@ const sceneEditOperationExtractionTemplate = `
 /**
  * Asks the planning model for the edit: its operations as it wrote them (lib/edit-plan.ts reads
  * them), or none when no attempt gave a plan. `noLonger`: why the requester may no longer have the
- * world edited, once that is so. It is checked before every planning step and after every await in
- * it, so no further model call is made for them; it is final, also when the right comes back.
+ * world edited, once that is so. It is checked before every planning step, so no further model call
+ * is made for them, and is final, also when the right comes back. A result without it says nothing
+ * of the time since the last call: the caller asks once more before it uses the result.
  */
 export async function planSceneEdit(
   runtime: IAgentRuntime,

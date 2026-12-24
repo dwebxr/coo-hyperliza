@@ -90,14 +90,14 @@ export const hyperfyEditEntityAction: Action = {
     const postNow = (text: string) => {
       if (!stillAllowed()) session.messages.sendMessage(text);
     };
-    const { sayNoLonger } = closingMessages({ callback, japanese, stillAllowed });
+    const closing = closingMessages({ callback, japanese, stillAllowed });
 
     const plan = await planSceneEdit(runtime, message, stillAllowed);
     // Also after the last planning call: its answer is not used for a requester who lost the right
     const noLonger = plan.noLonger ?? stillAllowed();
     if (noLonger) {
       logger.warn(`[EDIT_ENTITY Action] Stopped planning: ${noLonger}`);
-      await sayNoLonger(noLonger);
+      await closing.sayNoLonger(noLonger);
       return actionFailed(EDIT_ENTITY, `stopped: ${noLonger}`);
     }
 
@@ -118,7 +118,7 @@ export const hyperfyEditEntityAction: Action = {
     }
 
     const done = await runSceneEdit(plan.operations, { session, guard, announce: postNow });
-    return reportSceneEdit(done, { runtime, message, callback, japanese, stillAllowed, connectionLive, postNow });
+    return reportSceneEdit(done, { runtime, message, japanese, stillAllowed, connectionLive, postNow, closing });
   },
   examples: [
     [
