@@ -62,13 +62,13 @@ export class VoicePlayback {
 
   /**
    * Synthesizes text and plays it in the world. Never throws. Resolves to how much of it was
-   * played: 'none' when there is nothing to say, the voice limit is reached, TTS failed, `admit`
-   * said no, or no audio went out; 'partial' when the playback stopped, failed, timed out or was
-   * cut by the end of its turn after some of it went out, and also when all of it played but not
+   * played: 'none' when there is nothing to say, the voice limit is reached, TTS failed, or no
+   * audio went out (also when `admit` said no before any did); 'partial' when the playback stopped,
+   * failed, timed out, or was cut by the end of its turn or by `admit` after some of it went out, and also when all of it played but not
    * all of the reply was said (it was longer than what is said aloud, or it had links, which are
    * never read aloud). An utterance some of which was played counts as delivered for the turn.
-   * `admit`, when given, is asked before synthesis, before playback and before each frame (a reply that
-   * reports a privileged action: deliver-reply.ts).
+   * `admit`, when given, is asked before synthesis, before playback and before each frame (a reply
+   * that reports a privileged action: deliver-reply.ts).
    */
   async speak(text: string, { admit }: { admit?: () => boolean } = {}): Promise<Played> {
     // Never read URLs aloud

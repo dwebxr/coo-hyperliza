@@ -137,10 +137,16 @@ async function replyWithoutAi(
   if (reply.kind === 'notice' && throttle && !offlineNotices.allow(key)) return;
   getUsageBudget().recordSkip('offline-reply');
   logger.info(`[Bootstrap] Claude budget reached; answering with a ${reply.kind} instead`);
-  await callback({
-    ...reply.content,
-    ...(message.id ? { inReplyTo: createUniqueUuid(runtime, message.id) } : {}),
-  });
+  try {
+    await callback({
+      ...reply.content,
+      ...(message.id ? { inReplyTo: createUniqueUuid(runtime, message.id) } : {}),
+    });
+  } finally {
+    // Cancelled before any of it went out: the next message gets the notice
+    const turn = currentTurn();
+    if (reply.kind === 'notice' && throttle && turn && !turn.live && !turnDelivered(turn)) offlineNotices.forget(key);
+  }
 }
 
 /** Said without a model call when Claude declined the request. */
@@ -251,9 +257,10 @@ export const messageReceivedHandler = async ({
       }
 
       if (!getUsageBudget().aiAvailable()) {
-        // A cancelled turn says nothing, so it must not use up the player's notice either
-        turn?.assertLive();
-        if (addressed) await replyWithoutAi(runtime, message, callback);
+        if (addressed) {
+          turn?.assertLive();
+          await replyWithoutAi(runtime, message, callback);
+        }
         return;
       }
 

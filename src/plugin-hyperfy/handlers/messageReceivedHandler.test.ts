@@ -12,7 +12,7 @@ import type { ConnectionSession } from '../session/connection-session';
 import { hyperfyEventType, hyperfyEvents } from '../events';
 import { cooWorldSnapshot } from '../test-support/world-packets';
 import { inChatTurn, inTurn, worldFromSnapshot } from '../test-support/turns';
-import { currentTurn } from '../lib/turn-context';
+import { currentTurn, noteDelivered } from '../lib/turn-context';
 
 function setup({ embeddingModel, embeddingError }: { embeddingModel: boolean; embeddingError?: Error }) {
   const runtime: any = {
@@ -544,19 +544,32 @@ describe('messageReceivedHandler answers when an action stops the turn before an
     expect(callback.mock.calls.map(([content]) => content.text)).toEqual([expect.stringContaining('short break'), expect.stringContaining('short break')]);
   });
 
-  it('a turn cancelled before its "on a break" notice says nothing and leaves the notice to the next message', async () => {
+  it.each(['before', 'while'])('a turn cancelled %s its "on a break" notice goes out leaves the notice to the next message', async (when) => {
     const { runtime, message, callback } = realTurn('', {}, connectedService({ entities: { items: new Map() } }));
     resetUsageBudget(new UsageBudget({ ...noLimits, aiCallsPerHour: 0 }));
     const slot = new AbortController();
     const remember = runtime.createMemory.bind(runtime);
     vi.spyOn(runtime, 'createMemory').mockImplementationOnce(async (...args: Parameters<typeof remember>) => {
-      slot.abort();
+      if (when === 'before') slot.abort();
       return remember(...args);
     });
-    await inTurn({ origin: 'chat', world: {}, requesterId: 'p1', cancel: slot.signal }, () => messageReceivedHandler({ runtime, message, callback }));
-    expect(callback).not.toHaveBeenCalled();
-    await inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, () => messageReceivedHandler({ runtime, message: { ...message, id: crypto.randomUUID() }, callback }));
+    const cancelled = vi.fn(async () => (slot.abort(), []));
+    await inTurn({ origin: 'voice', world: {}, requesterId: 'p1', cancel: slot.signal }, () => messageReceivedHandler({ runtime, message, callback: cancelled }));
+    expect(cancelled).toHaveBeenCalledTimes(when === 'before' ? 0 : 1);
+    // The next message gets it, and the one after that does not: this one was delivered
+    for (let i = 0; i < 2; i++) await inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, () => messageReceivedHandler({ runtime, message: { ...message, id: crypto.randomUUID() }, callback }));
     expect(callback.mock.calls.map(([content]) => content.text)).toEqual([expect.stringContaining('short break')]);
+  });
+
+  it('a turn cancelled after its notice had gone out does not get the player another one', async () => {
+    const { runtime, message, callback } = realTurn('', {}, connectedService({ entities: { items: new Map() } }));
+    resetUsageBudget(new UsageBudget({ ...noLimits, aiCallsPerHour: 0 }));
+    const slot = new AbortController();
+    const delivered = vi.fn(async () => (noteDelivered(), slot.abort(), []));
+    await inTurn({ origin: 'chat', world: {}, requesterId: 'p1', cancel: slot.signal }, () => messageReceivedHandler({ runtime, message, callback: delivered }));
+    expect(delivered).toHaveBeenCalledTimes(1);
+    await inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, () => messageReceivedHandler({ runtime, message: { ...message, id: crypto.randomUUID() }, callback }));
+    expect(callback).not.toHaveBeenCalled();
   });
 
   it('declines politely when the model refused to plan a scene edit', async () => {

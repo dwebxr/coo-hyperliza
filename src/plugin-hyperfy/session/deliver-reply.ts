@@ -127,15 +127,16 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
       const voiced = async (text: string, reporting: boolean): Promise<void> => {
         delivery.spoken = await (reporting ? session.voice.speak(text, { admit }) : session.voice.speak(text));
         if (delivery.spoken === 'all') return;
+        // First: a cancelled turn says nothing more, no neutral line either
+        const dead = deadReason(ctx);
+        if (dead) {
+          logger.info(`[Reply] Not posting the rest of a voice reply as text: ${dead}`);
+          return;
+        }
         if (reporting && !stillReportable('before its text fallback')) {
           if (delivery.spoken !== 'none') logger.warn('[Reply] Part of a privileged report had been played when its requester lost the right');
           const neutral = typeof content.text === 'string' ? content.text : '';
           if (neutral.trim()) await voiced(neutral, false);
-          return;
-        }
-        const dead = deadReason(ctx);
-        if (dead) {
-          logger.info(`[Reply] Not posting the rest of a voice reply as text: ${dead}`);
           return;
         }
         if (delivery.spoken === 'partial') logger.info('[Reply] Reply partly spoken, then posted as text');

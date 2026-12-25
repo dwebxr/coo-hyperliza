@@ -86,6 +86,11 @@ export class NoticeThrottle {
     return true;
   }
 
+  /** Takes back what allow() counted for `key`: that notice did not go out. */
+  forget(key: string): void {
+    this.last.delete(key);
+  }
+
   get trackedKeys(): number {
     return this.last.size;
   }

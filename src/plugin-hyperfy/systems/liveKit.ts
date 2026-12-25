@@ -301,6 +301,7 @@ export class AgentLiveKit extends System {
     const totalFrames = Math.ceil(int16.length / samplesPerFrame);
     const startTime = Date.now();
     let sent = 0;
+    const ended = () => (signal?.aborted ? 'stopped' : this.room !== room ? 'the voice room went away' : '');
     let stoppedWhy = '';
 
     for (let i = 0; i < int16.length; i += samplesPerFrame) {
@@ -308,12 +309,12 @@ export class AgentLiveKit extends System {
       const expectedTime = startTime + (frameIndex * frameDurationMs);
       const currentTime = Date.now();
 
-      // Wait if we're ahead of schedule
-      if (currentTime < expectedTime) {
+      // Wait if we're ahead of schedule (not when it has ended already)
+      if (!ended() && currentTime < expectedTime) {
         await new Promise(resolve => setTimeout(resolve, expectedTime - currentTime));
       }
       // After everything that was awaited, right before the frame goes out
-      stoppedWhy = signal?.aborted ? 'stopped' : this.room !== room ? 'the voice room went away' : admit && !admit() ? 'no longer admitted' : '';
+      stoppedWhy = ended() || (admit && !admit() ? 'no longer admitted' : '');
       if (stoppedWhy) {
         console.warn(`[LiveKit] Audio streaming stopped early: ${stoppedWhy}`);
         break;

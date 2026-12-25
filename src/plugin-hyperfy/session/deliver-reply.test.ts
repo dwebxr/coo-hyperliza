@@ -67,6 +67,22 @@ describe('deliverReply', () => {
     expect(set.stored[0].content).toMatchObject({ text: 'Hello!', isVoiceMessage: true, inReplyTo: ROOM });
   });
 
+  it('remembers the part of a report that was played when its turn is cancelled meanwhile, and tries nothing more', async () => {
+    const set = channels({ spoken: 'partial' });
+    const slot = new AbortController();
+    set.session.voice.speak.mockImplementation(async (text: string) => {
+      set.did.push(`speak ${text}`);
+      slot.abort();
+      return 'partial';
+    });
+    // Refused once the turn is cancelled, as the scene edit's own check is
+    const report = reportsPrivilegedAction({ text: 'I moved the box up!' } as Content, { refusal: () => (slot.signal.aborted ? 'the turn was cancelled' : null), instead: { text: 'neutral' } });
+    const delivery = await deliver('voice', report, set, { cancel: slot.signal });
+    expect(set.did).toEqual(['emote TALK', 'speak I moved the box up!', 'remember messages']);
+    expect(delivery).toEqual({ posted: false, spoken: 'partial', stored: true });
+    expect(set.stored[0].content.text).toBe('I moved the box up!');
+  });
+
   it("a voice turn's own emote replaces the talking gesture", async () => {
     const set = channels();
     await deliver('voice', { text: 'Hello!', emote: 'wave' }, set);
