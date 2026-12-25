@@ -580,11 +580,15 @@ describe('messageReceivedHandler answers when an action stops the turn before an
     expect(callback).toHaveBeenCalledTimes(1);
   });
 
-  it('a turn cancelled after its notice had gone out does not get the player another one', async () => {
+  it.each([
+    ['after its notice had gone out', () => noteDelivered(), () => {}],
+    // As the voice does: noted when the cut playback has returned
+    ['while its notice was spoken', () => {}, () => noteDelivered()],
+  ])('a turn cancelled %s does not get the player another one', async (_when, before, after) => {
     const { runtime, message, callback } = realTurn('', {}, connectedService({ entities: { items: new Map() } }));
     resetUsageBudget(new UsageBudget({ ...noLimits, aiCallsPerHour: 0 }));
     const slot = new AbortController();
-    const delivered = vi.fn(async () => (noteDelivered(), slot.abort(), []));
+    const delivered = vi.fn(async () => (before(), slot.abort(), after(), []));
     await inTurn({ origin: 'chat', world: {}, requesterId: 'p1', cancel: slot.signal }, () => messageReceivedHandler({ runtime, message, callback: delivered }));
     expect(delivered).toHaveBeenCalledTimes(1);
     await inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, () => messageReceivedHandler({ runtime, message: { ...message, id: crypto.randomUUID() }, callback }));

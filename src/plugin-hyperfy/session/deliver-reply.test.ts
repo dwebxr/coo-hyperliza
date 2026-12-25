@@ -83,7 +83,7 @@ describe('deliverReply', () => {
     expect(set.stored[0].content.text).toBe('I moved the box up!');
   });
 
-  it('keeps that part of a report was played when its turn is cancelled before the neutral line is said', async () => {
+  it('remembers neither a cut report nor its neutral line when the turn is cancelled before that line is said', async () => {
     const set = channels();
     const slot = new AbortController();
     let allowed = true;
@@ -94,10 +94,8 @@ describe('deliverReply', () => {
       return 'partial';
     });
     const report = reportsPrivilegedAction({ text: 'I moved the box up!' } as Content, { refusal: () => (allowed ? null : 'no builder any more'), instead: { text: 'neutral' } });
-    const delivery = await deliver('voice', report, set, { cancel: slot.signal });
-    expect(set.did).toEqual(['emote TALK', 'speak I moved the box up!', 'speak neutral', 'remember messages']);
-    expect(delivery).toEqual({ posted: false, spoken: 'partial', stored: true });
-    expect(set.stored[0].content.text).toBe('neutral');
+    await deliver('voice', report, set, { cancel: slot.signal });
+    expect(set.did).toEqual(['emote TALK', 'speak I moved the box up!', 'speak neutral']);
   });
 
   it("a voice turn's own emote replaces the talking gesture", async () => {

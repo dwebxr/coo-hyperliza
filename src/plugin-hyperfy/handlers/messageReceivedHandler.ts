@@ -137,11 +137,14 @@ async function replyWithoutAi(
   if (reply.kind === 'notice' && throttle && !offlineNotices.allow(key)) return;
   getUsageBudget().recordSkip('offline-reply');
   logger.info(`[Bootstrap] Claude budget reached; answering with a ${reply.kind} instead`);
-  // Cancelled before any of it went out: the next message gets the notice, also while this turn is
+  // Cancelled before it was delivered: the next message gets the notice, also while this turn is
   // still held up in its callback
   const turn = currentTurn();
+  let givenBack = false;
   const giveBack = () => {
-    if (!turnDelivered(turn)) offlineNotices.forget(key);
+    if (turnDelivered(turn)) return;
+    offlineNotices.forget(key);
+    givenBack = true;
   };
   if (reply.kind === 'notice' && throttle) turn?.signal.addEventListener('abort', giveBack, { once: true });
   try {
@@ -151,6 +154,8 @@ async function replyWithoutAi(
     });
   } finally {
     turn?.signal.removeEventListener('abort', giveBack);
+    // Cut while it was spoken (known only once the playback has returned): it counts after all
+    if (givenBack && turnDelivered(turn)) offlineNotices.allow(key);
   }
 }
 

@@ -28,7 +28,8 @@ import type { TurnContext } from '../lib/turn-context';
  *     was cancelled meanwhile posts nothing more. A shop link is posted and never read aloud; an
  *     autonomous tick does not post one at all.
  *  5. Memory: the reply (the neutral line, where step 2 replaced it). Not written for a turn that
- *     died before any of it went out, nor for a shop link an autonomous tick did not post (step
+ *     died before any of it went out (nor for one that died between a report cut in step 2 and its
+ *     neutral line: neither is remembered), nor for a shop link an autonomous tick did not post (step
  *     4): what was deliberately not said is not remembered as said. A reply whose words reached
  *     nobody while its turn was live because nothing could be posted or played is still
  *     remembered (the agent tried to say it; the log says so).
@@ -125,10 +126,8 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
       // privileged report whose requester lost the right meanwhile is replaced by its neutral line,
       // which goes the same way (once: the neutral line is no report).
       const voiced = async (text: string, reporting: boolean): Promise<void> => {
-        const played = await (reporting ? session.voice.speak(text, { admit }) : session.voice.speak(text));
-        // A neutral line of which nothing was played does not undo the part of the report that was
-        if (played !== 'none') delivery.spoken = played;
-        if (played === 'all') return;
+        delivery.spoken = await (reporting ? session.voice.speak(text, { admit }) : session.voice.speak(text));
+        if (delivery.spoken === 'all') return;
         // First: a cancelled turn says nothing more, no neutral line either
         const dead = deadReason(ctx);
         if (dead) {
@@ -136,12 +135,12 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
           return;
         }
         if (reporting && !stillReportable('before its text fallback')) {
-          if (played !== 'none') logger.warn('[Reply] Part of a privileged report had been played when its requester lost the right');
+          if (delivery.spoken !== 'none') logger.warn('[Reply] Part of a privileged report had been played when its requester lost the right');
           const neutral = typeof content.text === 'string' ? content.text : '';
           if (neutral.trim()) await voiced(neutral, false);
           return;
         }
-        if (played === 'partial') logger.info('[Reply] Reply partly spoken, then posted as text');
+        if (delivery.spoken === 'partial') logger.info('[Reply] Reply partly spoken, then posted as text');
         delivery.posted = await session.messages.sendMessage(text);
       };
       await voiced(text, !!report);
