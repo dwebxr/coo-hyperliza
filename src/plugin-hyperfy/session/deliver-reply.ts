@@ -17,8 +17,8 @@ import type { TurnContext } from '../lib/turn-context';
  *     gets the action's neutral line instead. It is checked once more right before such a reply is
  *     played (after its synthesis), before each frame of it, and right before its text fallback;
  *     one who lost the right by then gets the neutral line instead, by the same path, once, and
- *     what is left of the report's audio is discarded (on a voice turn; on a chat turn the report is already posted by then, and only
- *     its audio is discarded).
+ *     what is left of the report's audio is discarded (on a voice turn; on a chat turn the report
+ *     is already posted by then, and only its audio is discarded).
  *  3. Emote, when the reply names one (a voice reply with words shows TALK otherwise). A name that
  *     is no emote, or an emote that fails, never stops the reply.
  *  4. Words. A chat turn, an autonomous tick and a tip thanks are posted to chat and then spoken. A
@@ -125,8 +125,10 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
       // privileged report whose requester lost the right meanwhile is replaced by its neutral line,
       // which goes the same way (once: the neutral line is no report).
       const voiced = async (text: string, reporting: boolean): Promise<void> => {
-        delivery.spoken = await (reporting ? session.voice.speak(text, { admit }) : session.voice.speak(text));
-        if (delivery.spoken === 'all') return;
+        const played = await (reporting ? session.voice.speak(text, { admit }) : session.voice.speak(text));
+        // A neutral line of which nothing was played does not undo the part of the report that was
+        if (played !== 'none') delivery.spoken = played;
+        if (played === 'all') return;
         // First: a cancelled turn says nothing more, no neutral line either
         const dead = deadReason(ctx);
         if (dead) {
@@ -134,12 +136,12 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
           return;
         }
         if (reporting && !stillReportable('before its text fallback')) {
-          if (delivery.spoken !== 'none') logger.warn('[Reply] Part of a privileged report had been played when its requester lost the right');
+          if (played !== 'none') logger.warn('[Reply] Part of a privileged report had been played when its requester lost the right');
           const neutral = typeof content.text === 'string' ? content.text : '';
           if (neutral.trim()) await voiced(neutral, false);
           return;
         }
-        if (delivery.spoken === 'partial') logger.info('[Reply] Reply partly spoken, then posted as text');
+        if (played === 'partial') logger.info('[Reply] Reply partly spoken, then posted as text');
         delivery.posted = await session.messages.sendMessage(text);
       };
       await voiced(text, !!report);

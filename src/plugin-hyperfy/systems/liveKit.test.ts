@@ -454,9 +454,9 @@ describe('AgentLiveKit playback outcome', () => {
       const livekit = await joined();
       const { reportsPrivilegedAction } = await import('../lib/authorization');
       const utils = await import('../utils');
-      const synthesized = vi.spyOn(utils, 'generateSpeech').mockResolvedValue(mp3());
+      const synthesized = vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => mp3(text === REPORT ? 5 : 1));
       // The report is five frames long, what follows it one; the clock is the test's to move
-      vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValueOnce(new Int16Array(4800 * 5)).mockResolvedValue(new Int16Array(4800));
+      vi.spyOn(livekit as any, 'convertToPcm').mockImplementation(async (audio: any) => new Int16Array((audio.length - 4) / 2));
       vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
       try {
         let allowed = true;

@@ -137,15 +137,20 @@ async function replyWithoutAi(
   if (reply.kind === 'notice' && throttle && !offlineNotices.allow(key)) return;
   getUsageBudget().recordSkip('offline-reply');
   logger.info(`[Bootstrap] Claude budget reached; answering with a ${reply.kind} instead`);
+  // Cancelled before any of it went out: the next message gets the notice, also while this turn is
+  // still held up in its callback
+  const turn = currentTurn();
+  const giveBack = () => {
+    if (!turnDelivered(turn)) offlineNotices.forget(key);
+  };
+  if (reply.kind === 'notice' && throttle) turn?.signal.addEventListener('abort', giveBack, { once: true });
   try {
     await callback({
       ...reply.content,
       ...(message.id ? { inReplyTo: createUniqueUuid(runtime, message.id) } : {}),
     });
   } finally {
-    // Cancelled before any of it went out: the next message gets the notice
-    const turn = currentTurn();
-    if (reply.kind === 'notice' && throttle && turn && !turn.live && !turnDelivered(turn)) offlineNotices.forget(key);
+    turn?.signal.removeEventListener('abort', giveBack);
   }
 }
 

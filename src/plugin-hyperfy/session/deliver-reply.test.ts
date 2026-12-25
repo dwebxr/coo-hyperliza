@@ -83,6 +83,23 @@ describe('deliverReply', () => {
     expect(set.stored[0].content.text).toBe('I moved the box up!');
   });
 
+  it('keeps that part of a report was played when its turn is cancelled before the neutral line is said', async () => {
+    const set = channels();
+    const slot = new AbortController();
+    let allowed = true;
+    set.session.voice.speak.mockImplementation(async (text: string) => {
+      set.did.push(`speak ${text}`);
+      if (text === 'neutral') return slot.abort(), 'none';
+      allowed = false;
+      return 'partial';
+    });
+    const report = reportsPrivilegedAction({ text: 'I moved the box up!' } as Content, { refusal: () => (allowed ? null : 'no builder any more'), instead: { text: 'neutral' } });
+    const delivery = await deliver('voice', report, set, { cancel: slot.signal });
+    expect(set.did).toEqual(['emote TALK', 'speak I moved the box up!', 'speak neutral', 'remember messages']);
+    expect(delivery).toEqual({ posted: false, spoken: 'partial', stored: true });
+    expect(set.stored[0].content.text).toBe('neutral');
+  });
+
   it("a voice turn's own emote replaces the talking gesture", async () => {
     const set = channels();
     await deliver('voice', { text: 'Hello!', emote: 'wave' }, set);

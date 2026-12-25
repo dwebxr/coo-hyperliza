@@ -561,6 +561,25 @@ describe('messageReceivedHandler answers when an action stops the turn before an
     expect(callback.mock.calls.map(([content]) => content.text)).toEqual([expect.stringContaining('short break')]);
   });
 
+  it('gives the notice to a message handled while the cancelled turn is still held up', async () => {
+    const { runtime, message, callback } = realTurn('', {}, connectedService({ entities: { items: new Map() } }));
+    resetUsageBudget(new UsageBudget({ ...noLimits, aiCallsPerHour: 0 }));
+    const slot = new AbortController();
+    let settle!: () => void;
+    const heldUp = vi.fn(() => new Promise<never[]>((resolve) => (settle = () => resolve([]))));
+    const first = inTurn({ origin: 'voice', world: {}, requesterId: 'p1', cancel: slot.signal }, () => messageReceivedHandler({ runtime, message, callback: heldUp }));
+    await vi.waitFor(() => expect(heldUp).toHaveBeenCalledTimes(1));
+    slot.abort();
+    const next = () => inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, () => messageReceivedHandler({ runtime, message: { ...message, id: crypto.randomUUID() }, callback }));
+    await next();
+    expect(callback).toHaveBeenCalledTimes(1);
+    // Settling late takes nothing back from the notice that went out since
+    settle();
+    await first;
+    await next();
+    expect(callback).toHaveBeenCalledTimes(1);
+  });
+
   it('a turn cancelled after its notice had gone out does not get the player another one', async () => {
     const { runtime, message, callback } = realTurn('', {}, connectedService({ entities: { items: new Map() } }));
     resetUsageBudget(new UsageBudget({ ...noLimits, aiCallsPerHour: 0 }));
