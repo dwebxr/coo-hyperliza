@@ -72,12 +72,13 @@ async function released(what: string, step: () => Promise<unknown> | undefined):
 /**
  * Why a join failed, for the log: one line of at most 300 characters. The message can hold the
  * voice server's own answer, and that the token that lets its holder into the room, so no word
- * longer than 24 characters is written: a token is far longer, however it is encoded. Never throws.
+ * longer than 24 characters is written: a token is far longer, in any encoding that puts no space
+ * or line break inside it. Never throws.
  */
 function whyJoinFailed(error: any): string {
   try {
     const words = oneLine(String(error?.message || error), 2000).split(' ');
-    return oneLine(words.map((word) => (word.length > 24 ? `<${word.length} characters>` : word)).join(' '), 300);
+    return oneLine(words.map((word) => (word.length > 24 ? '<long word>' : word)).join(' '), 300);
   } catch {
     return 'an error without a text';
   }
