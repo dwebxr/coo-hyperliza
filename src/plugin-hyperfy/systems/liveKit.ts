@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { childEnv } from '../lib/child-env';
 import { describeUrl } from '../lib/log-url';
 import { worldNet } from '../lib/net-policy';
+import { oneLine } from '../lib/text';
 import { worldVoice } from '../lib/world-voice';
 import type { Played } from '../lib/playback';
 
@@ -68,6 +69,21 @@ async function released(what: string, step: () => Promise<unknown> | undefined):
   }
 }
 
+/**
+ * Why a join failed, for the log: one line of at most 300 characters. The message can hold the
+ * voice server's own answer, and that the token that lets its holder into the room, so no word
+ * longer than 24 characters is written: a token is far longer, in any encoding that puts no space
+ * or line break inside it. Never throws.
+ */
+function whyJoinFailed(error: any): string {
+  try {
+    const words = oneLine(String(error?.message || error), 2000).split(' ');
+    return oneLine(words.map((word) => (word.length > 24 ? '<long word>' : word)).join(' '), 300);
+  } catch {
+    return 'an error without a text';
+  }
+}
+
 export class AgentLiveKit extends System {
   private room: Room | null = null;
   private audioSource: AudioSource | null = null;
@@ -86,7 +102,7 @@ export class AgentLiveKit extends System {
     try {
       await this.join(opts);
     } catch (error: any) {
-      console.error('[LiveKit] Voice chat off: joining the voice room failed:', error?.message || error);
+      console.error('[LiveKit] Voice chat off: joining the voice room failed:', whyJoinFailed(error));
     }
   }
 
@@ -117,8 +133,8 @@ export class AgentLiveKit extends System {
         dynacast: true,
       });
     } catch (error: any) {
-      console.error('[LiveKit] Failed to connect to room:', error?.message || error);
       if (this.room === room) this.room = null;
+      console.error('[LiveKit] Failed to connect to room:', whyJoinFailed(error));
       return;
     }
     // Torn down or replaced while joining: disconnect() on a joining room is a no-op,
