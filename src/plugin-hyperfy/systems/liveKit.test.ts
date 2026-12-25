@@ -145,20 +145,6 @@ describe('AgentLiveKit room lifecycle', () => {
     expect(rooms[1].disconnect).not.toHaveBeenCalled();
     expect(rooms[1].on.mock.calls.map(([event]: [string]) => event).sort()).toEqual(['disconnected', 'participantConnected', 'trackPublished', 'trackSubscribed']);
   });
-
-  it('a join superseded (or torn down) during the voice server check creates no room', async () => {
-    rooms.length = 0;
-    const livekit = new AgentLiveKit(worldOnLk());
-    const first = livekit.deserialize(opts);
-    const second = livekit.deserialize(opts);
-    await vi.waitFor(() => expect(rooms).toHaveLength(1));
-    rooms[0].resolveConnect();
-    await Promise.all([first, second]);
-    const third = livekit.deserialize(opts);
-    livekit.destroy();
-    await third;
-    expect(rooms).toHaveLength(1);
-  });
 });
 
 describe('AgentLiveKit joins that come to nothing', () => {
@@ -422,6 +408,38 @@ describe('AgentLiveKit joining the voice room again', () => {
       await joinsNoMore();
     });
 
+    it.each([
+      ['passes', () => null],
+      ['fails', () => { throw new SafeFetchError('network', 'could not resolve lk.test (EAI_AGAIN)'); }],
+    ])('no room is made for a join that ended while it was looked up, when that %s: after a teardown, and after a newer snapshot', async (_what, result) => {
+      const lookUps: Array<() => void> = [];
+      const livekit = new AgentLiveKit(worldThat(() => new Promise((resolve) => lookUps.push(() => resolve(null))).then(result)));
+      void livekit.deserialize({ ...opts, token: jwt(DAY) });
+      await seconds(0);
+      await livekit.disconnectRoom();
+      lookUps[0]();
+      await seconds(0);
+      await joinsNoMore();
+      expect(rooms).toHaveLength(0);
+
+      void livekit.deserialize({ ...opts, token: jwt(DAY, 'old') });
+      await seconds(0);
+      void livekit.deserialize({ ...opts, token: jwt(DAY, 'new') });
+      await seconds(0);
+      lookUps[1]();
+      await seconds(0);
+      expect(rooms).toHaveLength(0);
+      expect(vi.getTimerCount()).toBe(0);
+      expect(console.error).not.toHaveBeenCalled();
+    });
+
+    it('is not tried again, and that is said, when it is no string', async () => {
+      const livekit = new AgentLiveKit(worldOnLk());
+      await livekit.deserialize({ wsUrl: { toString: 'lk.test' } as never, token: jwt(DAY) });
+      expect([...lines('warn', /Voice chat off/), ...lines('error', /Voice chat off/)]).toHaveLength(1);
+      await joinsNoMore();
+    });
+
     it('is not even looked up for a join that was ended while the room before it was being left', async () => {
       const check = vi.fn(async () => null);
       const livekit = await start({ world: worldThat(check) });
@@ -456,6 +474,17 @@ describe('AgentLiveKit joining the voice room again', () => {
       expect(lines('error', /Voice chat off/)).toEqual(['[LiveKit] Voice chat off: joining the voice room failed: a bug']);
       await joinsNoMore();
     });
+
+    it('is left after a fault of our own once the room was joined', async () => {
+      const livekit = new AgentLiveKit(worldOnLk());
+      void livekit.deserialize({ ...opts, token: jwt(DAY) });
+      await seconds(0);
+      rooms[0].on.mockImplementation(() => { throw new Error('a bug'); });
+      await answer();
+      expect(lines('error', /Voice chat off/)).toHaveLength(1);
+      expect([rooms[0].connected, (livekit as any).room]).toEqual([false, null]);
+      await joinsNoMore();
+    });
   });
 
   describe('ends', () => {
@@ -472,7 +501,7 @@ describe('AgentLiveKit joining the voice room again', () => {
       await joinsNoMore();
     });
 
-    it.each(ends)('during a try when %s, whether the join then succeeds or fails: nothing is kept or said', async (_what, end) => {
+    it.each(ends)('during a try when %s, whether the join then succeeds or fails: nothing is kept, and no failure is said', async (_what, end) => {
       for (const how of ['joined', new Error('x')] as const) {
         rooms.length = 0;
         const livekit = await start();
@@ -494,6 +523,17 @@ describe('AgentLiveKit joining the voice room again', () => {
       await livekit.deserialize(undefined as never);
       expect(rooms[0].connected).toBe(false);
       await joinsNoMore();
+    });
+
+    it('for the old room when a new one was joined before the next try was due: the new one stays', async () => {
+      const livekit = await start();
+      rooms[0].lose(3);
+      await seconds(1);
+      void livekit.deserialize({ ...opts, token: jwt(DAY, 'new') });
+      await seconds(0);
+      const current = await answer();
+      await joinsNoMore();
+      expect(current.connected).toBe(true);
     });
 
     it('for the old room when the world names a new one, during the wait and during a try; the new one has its own 20 tries', async () => {

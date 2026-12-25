@@ -48,7 +48,7 @@ export interface PlaybackOutcome {
 }
 
 const FFMPEG_TIMEOUT_MS = 30_000;
-// How long leaving a room waits for each native step (unpublish, close): a join waits for it
+// How long leaving a room waits for each native step (unpublish, close): a join that replaces the room waits for it
 const RELEASE_STEP_TIMEOUT_MS = 5_000;
 
 /** How often the voice room is joined again in one connection to the world. The SDK keeps a little of every room it lost. */
@@ -190,8 +190,8 @@ export class AgentLiveKit extends System {
     }
     if (this.voice !== voice) return;
     if (problem) {
-      this.voice = null;
       console.warn(`[LiveKit] Voice chat off: the voice server ${describeUrl(wsUrl)} the world named is refused (${problem})`);
+      this.voice = null;
       return;
     }
     console.log('[LiveKit] Connecting to:', describeUrl(wsUrl));
@@ -226,8 +226,8 @@ export class AgentLiveKit extends System {
 
   /**
    * The connection to `room` is gone for good (the SDK has given up reconnecting by itself, or the
-   * voice server ended it). When it is the current room, it is let go: a playback in progress stops
-   * there, and until it is joined again nothing is played, so replies go out as text. Never rejects.
+   * voice server ended it). When it is the current room, it is let go: a playback that has begun in it
+   * stops there, and until it is joined again nothing is played, so replies go out as text. Never rejects.
    */
   private async lost(room: Room, reason?: DisconnectReason): Promise<void> {
     // One that was left or replaced: its end is no loss
