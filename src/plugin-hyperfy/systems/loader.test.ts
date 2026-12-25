@@ -423,17 +423,24 @@ describe('AgentLoader', () => {
     });
 
     const loads = [1, 2, 3, 4, 5, 6, 7].map((n) => loader.load('script', `asset://s${n}.js`).then(() => 'loaded', (e: Error) => e.message));
-    await expect.poll(() => pending.length).toBe(2);
+    await expect.poll(() => pending.length, { timeout: 20_000 }).toBe(2);
     // Two are downloading, three are waiting, the rest were refused at once
     expect(await loads[5]).toBe('[AgentLoader] More than 3 loads are waiting');
     expect(await loads[6]).toBe('[AgentLoader] More than 3 loads are waiting');
     expect(loader.has('script', 'asset://s6.js')).toBe(false);
 
-    // Each of the five is answered when its request has come in, however long that takes
-    for (let answered = 0; answered < 5; answered++) {
+    // Each is answered when its request has come in, however long that takes
+    let late: Promise<string> | undefined;
+    for (let answered = 0; answered < 6; answered++) {
       await expect.poll(() => pending.length, { timeout: 20_000 }).toBeGreaterThan(0);
       pending.shift()!();
+      if (answered === 0) {
+        // The slot of the first was handed over: a load that comes now waits too
+        await expect.poll(() => open, { timeout: 20_000 }).toBe(2);
+        late = loader.load('script', 'asset://s8.js').then(() => 'loaded', (e: Error) => e.message);
+      }
     }
+    expect(await late).toBe('loaded');
     expect(await Promise.all(loads.slice(0, 5))).toEqual(['loaded', 'loaded', 'loaded', 'loaded', 'loaded']);
     expect(most).toBe(2);
   });
