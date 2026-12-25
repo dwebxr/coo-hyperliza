@@ -19,6 +19,7 @@ vi.mock('@livekit/rtc-node', () => {
       released.push('room left');
     });
     on = vi.fn();
+    removeAllListeners = vi.fn();
     get isConnected() {
       return this.connected;
     }
@@ -430,6 +431,7 @@ describe('AgentLiveKit playback outcome', () => {
       rooms[0].lose(3);
       await vi.waitFor(() => expect(released).toContain('source closed'));
       expect(released.filter((step) => step !== 'room left')).toEqual(['closed TR_1', 'source closed']);
+      expect(rooms[0].removeAllListeners).toHaveBeenCalledTimes(1);
       expect(lines('warn').filter((line) => line.includes('voice room'))).toEqual(['[LiveKit] The connection to the voice room was lost (SERVER_SHUTDOWN): replies go out as text']);
       await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'not connected to a voice room' });
     });
@@ -512,7 +514,16 @@ describe('AgentLiveKit playback outcome', () => {
     it.each([
       ['is lost', async () => rooms[0].lose(3)],
       ['is left', async (livekit: AgentLiveKit) => livekit.disconnectRoom()],
-      ['is replaced', async (livekit: AgentLiveKit) => void livekit.deserialize(opts)],
+      [
+        'is replaced',
+        async (livekit: AgentLiveKit) => {
+          const joining = livekit.deserialize(opts);
+          await vi.waitFor(() => expect(rooms).toHaveLength(2));
+          rooms[1].resolveConnect();
+          await joining;
+          expect(rooms[1].connected).toBe(true);
+        },
+      ],
     ])('a frame under way when the room %s is neither waited for nor counted', async (_what, end) => {
       for (const [at, played, frames] of [[1, 'none', 0], [2, 'none', 0], [3, 'partial', 1]] as const) {
         const { livekit, progress, outcome } = await held(at);
@@ -532,6 +543,17 @@ describe('AgentLiveKit playback outcome', () => {
       expect(progress.frames).toBe(1);
     });
 
+    it('publishes nothing in a room whose connection went away while the audio was decoded, though the room has not said so yet', async () => {
+      const livekit = await joined();
+      vi.spyOn(livekit as any, 'convertToPcm').mockImplementation(async () => {
+        rooms[0].connected = false;
+        return new Int16Array(4800);
+      });
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'the voice room is not connected' });
+      expect(tracks).toEqual([]);
+      expect(rooms[0].localParticipant.publishTrack).not.toHaveBeenCalled();
+    });
+
     it('keeps nothing waiting for the end of the room once a playback is over', async () => {
       const livekit = await joined();
       const add = vi.spyOn(AbortSignal.prototype, 'addEventListener');
@@ -549,11 +571,8 @@ describe('AgentLiveKit playback outcome', () => {
       const joining = livekit.deserialize(opts);
       await vi.waitFor(() => expect(rooms).toHaveLength(1));
       vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValue(new Int16Array(4800));
-      const participant = rooms[0].localParticipant;
-      rooms[0].localParticipant = undefined;
-      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'the voice room has no local participant' });
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'the voice room is not connected' });
       expect(tracks).toEqual([]);
-      rooms[0].localParticipant = participant;
       rooms[0].resolveConnect();
       await joining;
       await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'all' });

@@ -143,6 +143,8 @@ export class AgentLiveKit extends System {
     // One that was left or replaced: its end is no loss
     if (this.room !== room) return;
     console.warn(`[LiveKit] The connection to the voice room was lost (${DisconnectReason[reason ?? -1] ?? 'no reason given'}): replies go out as text`);
+    // The SDK holds on to a room it lost: not to this system and its world with it
+    room.removeAllListeners();
     await this.leaveRoom();
   }
 
@@ -293,12 +295,12 @@ export class AgentLiveKit extends System {
     const room = this.room;
     if (!room) return { played: 'none', reason: 'the voice room went away' };
     if (signal?.aborted) return { played: 'none', reason: 'stopped' };
+    // Still being joined, or its connection is gone and the room is about to say so
+    if (!room.isConnected || !room.localParticipant) return { played: 'none', reason: 'the voice room is not connected' };
 
     const left = this.left.signal;
 
     if (!this.audioSource) {
-      // Still joining
-      if (!room.localParticipant) return { played: 'none', reason: 'the voice room has no local participant' };
       console.log('[LiveKit] Creating audio source and track...');
       const audioSource = new AudioSource(sampleRate, numChannels);
       const localTrack = LocalAudioTrack.createAudioTrack('agent-voice', audioSource);
