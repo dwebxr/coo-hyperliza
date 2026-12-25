@@ -15,9 +15,9 @@ import type { TurnContext } from '../lib/turn-context';
  *     (lib/authorization.ts reportsPrivilegedAction): elizaOS core holds an action's replies until
  *     the action has returned, so the requester's right is checked again here, and one who lost it
  *     gets the action's neutral line instead. It is checked once more right before such a reply is
- *     played (after its synthesis) and right before its text fallback; one who lost the right by
- *     then gets the neutral line instead, by the same path, once, and the report's audio is
- *     discarded (on a voice turn; on a chat turn the report is already posted by then, and only
+ *     played (after its synthesis), before each frame of it, and right before its text fallback;
+ *     one who lost the right by then gets the neutral line instead, by the same path, once, and
+ *     what is left of the report's audio is discarded (on a voice turn; on a chat turn the report is already posted by then, and only
  *     its audio is discarded).
  *  3. Emote, when the reply names one (a voice reply with words shows TALK otherwise). A name that
  *     is no emote, or an emote that fails, never stops the reply.
@@ -98,7 +98,7 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
     return false;
   };
   stillReportable('at delivery');
-  // Asked by the voice right before it plays a report: no answer changes `content` from there
+  // Asked by the voice before it plays a report and while it does: no answer changes `content` from there
   const admit = () => !report || report.refusal() === null;
 
   const text = typeof content.text === 'string' ? content.text : '';

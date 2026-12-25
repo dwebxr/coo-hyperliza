@@ -544,6 +544,21 @@ describe('messageReceivedHandler answers when an action stops the turn before an
     expect(callback.mock.calls.map(([content]) => content.text)).toEqual([expect.stringContaining('short break'), expect.stringContaining('short break')]);
   });
 
+  it('a turn cancelled before its "on a break" notice says nothing and leaves the notice to the next message', async () => {
+    const { runtime, message, callback } = realTurn('', {}, connectedService({ entities: { items: new Map() } }));
+    resetUsageBudget(new UsageBudget({ ...noLimits, aiCallsPerHour: 0 }));
+    const slot = new AbortController();
+    const remember = runtime.createMemory.bind(runtime);
+    vi.spyOn(runtime, 'createMemory').mockImplementationOnce(async (...args: Parameters<typeof remember>) => {
+      slot.abort();
+      return remember(...args);
+    });
+    await inTurn({ origin: 'chat', world: {}, requesterId: 'p1', cancel: slot.signal }, () => messageReceivedHandler({ runtime, message, callback }));
+    expect(callback).not.toHaveBeenCalled();
+    await inTurn({ origin: 'chat', world: {}, requesterId: 'p1' }, () => messageReceivedHandler({ runtime, message: { ...message, id: crypto.randomUUID() }, callback }));
+    expect(callback.mock.calls.map(([content]) => content.text)).toEqual([expect.stringContaining('short break')]);
+  });
+
   it('declines politely when the model refused to plan a scene edit', async () => {
     vi.stubEnv('HYPERFY_SCENE_EDITS', 'builders');
     const world = worldFromSnapshot(cooWorldSnapshot({ players: [{ id: 'builder-1', name: 'Bob', rank: 1 }] }), { controls: {} });

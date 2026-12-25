@@ -251,6 +251,8 @@ export const messageReceivedHandler = async ({
       }
 
       if (!getUsageBudget().aiAvailable()) {
+        // A cancelled turn says nothing, so it must not use up the player's notice either
+        turn?.assertLive();
         if (addressed) await replyWithoutAi(runtime, message, callback);
         return;
       }

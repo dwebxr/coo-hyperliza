@@ -67,7 +67,7 @@ export class VoicePlayback {
    * cut by the end of its turn after some of it went out, and also when all of it played but not
    * all of the reply was said (it was longer than what is said aloud, or it had links, which are
    * never read aloud). An utterance some of which was played counts as delivered for the turn.
-   * `admit`, when given, is asked before synthesis and again right before playback (a reply that
+   * `admit`, when given, is asked before synthesis, before playback and before each frame (a reply that
    * reports a privileged action: deliver-reply.ts).
    */
   async speak(text: string, { admit }: { admit?: () => boolean } = {}): Promise<Played> {
@@ -175,8 +175,8 @@ export class VoicePlayback {
     const progress = { frames: 0 };
     try {
       const outcome: PlaybackOutcome = await Promise.race([
-        // Asked again by the streamer once the audio is decoded and its track published, right
-        // before the first frame: the answer may have changed while it got ready
+        // Asked again by the streamer right before each frame: the answer may change while the audio
+        // is decoded and its track published, and while it plays
         world.livekit.publishAudioStream(audioBuffer, { signal: abort.signal, progress, admit }),
         timeout,
       ]);
