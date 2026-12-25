@@ -246,8 +246,8 @@ describe('what a scene edit may import', () => {
   const NAMED = 'https://cdn.example/named.glb';
   const OTHER = 'https://cdn.example/other.glb';
   const HINT = {
-    en: 'I can only import a URL that is written out in full, from its https on, in the same message as the request.',
-    ja: 'インポートできるのは、依頼のメッセージ自体に https から省略せずに書かれたURLだけです。',
+    en: 'I can only import a URL that is written out in full in the same message as the request.',
+    ja: 'インポートできるのは、依頼のメッセージ自体に省略せずに書かれたURLだけです。',
   };
   const importing = (target: string) => ({ operation: 'import', target, description: `Imported ${target}` });
   /** The real importEntity up to its guard; what gets past that is recorded and done */
@@ -276,9 +276,9 @@ describe('what a scene edit may import', () => {
     ["the planning prompt's own example", 'https://assets.hyperfy.io/sculpture.glb'],
   ])('does not import %s; the other operations are run', async (_what, url) => {
     const { taken, importEntity } = importer();
-    const context = await edit('en', { request: `Move the box and add ${NAMED}`, around: `Alice: look at ${OTHER}`, operations: [move('ok'), importing(url), importing(NAMED)], importEntity });
+    const context = await edit('en', { request: `Move the box and add ${NAMED}`, around: `Alice: look at ${OTHER}\nReceived Message: Move the box and add ${NAMED}`, operations: [move('ok'), importing(url), importing(NAMED)], importEntity });
     const stored = await context.started;
-    expect((context.useModel.mock.calls[0] as unknown as [string, { prompt: string }])[1].prompt).toContain(`Alice: look at ${OTHER}`);
+    expect((context.useModel.mock.calls[0] as unknown as [string, { prompt: string }])[1].prompt).toContain(`Alice: look at ${OTHER}\nReceived Message: Move the box and add ${NAMED}`);
     expect(taken).toEqual([NAMED]);
     expect(context.manager.translate).toHaveBeenCalledTimes(1);
     expect(stored.actionResult.data).toMatchObject({ executed: 2, failed: 1 });

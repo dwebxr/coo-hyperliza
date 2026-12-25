@@ -22,8 +22,8 @@ const NO_LONGER_EN = "I can't go any further with that request.";
 const NO_LONGER_JA = 'そのご依頼はこれ以上お手伝いできません。';
 // Added to whatever closes an edit that left an import out because the request does not name its URL.
 // Without a "https://", which speech would leave out as a link (managers/voice-playback.ts)
-const IMPORT_HINT_EN = 'I can only import a URL that is written out in full, from its https on, in the same message as the request.';
-const IMPORT_HINT_JA = 'インポートできるのは、依頼のメッセージ自体に https から省略せずに書かれたURLだけです。';
+const IMPORT_HINT_EN = 'I can only import a URL that is written out in full in the same message as the request.';
+const IMPORT_HINT_JA = 'インポートできるのは、依頼のメッセージ自体に省略せずに書かれたURLだけです。';
 
 interface OutcomeCounts {
   executed: number;

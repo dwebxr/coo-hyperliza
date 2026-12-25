@@ -408,6 +408,7 @@ describe('BuildManager downloads imports under the network policy', () => {
       await expect(manager.importEntity(guard, url), url).resolves.toEqual({ outcome: 'applied' });
     }
     expect(addModel.mock.calls.map(([, file]) => file.name)).toEqual(['thing.glb', 'thing.glb']);
+    await expect(manager.importEntity(guard, 'https://cdn.test/thing.exe#.glb')).resolves.toEqual({ outcome: 'failed', reason: 'only .hyp, .glb and .vrm files can be imported' });
   });
 
   it('asks its guard first: a URL the request does not name is not requested, and the avatar goes nowhere', async () => {
