@@ -15,6 +15,7 @@ import { spawn } from 'node:child_process';
 import { childEnv } from '../lib/child-env';
 import { describeUrl } from '../lib/log-url';
 import { worldNet } from '../lib/net-policy';
+import { oneLine } from '../lib/text';
 import { worldVoice } from '../lib/world-voice';
 import type { Played } from '../lib/playback';
 
@@ -68,6 +69,20 @@ async function released(what: string, step: () => Promise<unknown> | undefined):
   }
 }
 
+// A JSON Web Token, or as much of one as is there: its header is a JSON object, so it starts with eyJ
+const JWT = /eyJ[\w-]{8,}(\.[\w-]*){0,2}/g;
+
+/**
+ * Why a join failed, for the log: one line of at most 300 characters, without the token that lets
+ * its holder into the room. The message can hold the voice server's own answer.
+ */
+function whyJoinFailed(error: any, token: unknown): string {
+  let message = String(error?.message || error);
+  // Whatever its form; one as short as a word is no secret, and would be cut out of other words
+  if (typeof token === 'string' && token.length >= 16) message = message.replaceAll(token, () => '<token>');
+  return oneLine(message.replace(JWT, '<token>'), 300);
+}
+
 export class AgentLiveKit extends System {
   private room: Room | null = null;
   private audioSource: AudioSource | null = null;
@@ -86,7 +101,7 @@ export class AgentLiveKit extends System {
     try {
       await this.join(opts);
     } catch (error: any) {
-      console.error('[LiveKit] Voice chat off: joining the voice room failed:', error?.message || error);
+      console.error('[LiveKit] Voice chat off: joining the voice room failed:', whyJoinFailed(error, opts?.token));
     }
   }
 
@@ -117,7 +132,7 @@ export class AgentLiveKit extends System {
         dynacast: true,
       });
     } catch (error: any) {
-      console.error('[LiveKit] Failed to connect to room:', error?.message || error);
+      console.error('[LiveKit] Failed to connect to room:', whyJoinFailed(error, token));
       if (this.room === room) this.room = null;
       return;
     }
