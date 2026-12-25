@@ -74,6 +74,9 @@ export class AgentLiveKit extends System {
   private localTrack: LocalAudioTrack | null = null;
   /** Bumped by every join and every teardown: a join that is no longer the latest stops */
   private joinId = 0;
+  /** Resolves once the current room is left or lost (`markLeft`) */
+  private left: Promise<void> = Promise.resolve();
+  private markLeft = () => { };
 
   constructor(world: any) {
     super(world);
@@ -108,6 +111,7 @@ export class AgentLiveKit extends System {
     console.log('[LiveKit] Connecting to:', describeUrl(wsUrl));
     const room = new Room();
     this.room = room;
+    this.left = new Promise((resolve) => (this.markLeft = resolve));
     try {
       await room.connect(wsUrl, token, {
         autoSubscribe: true,
@@ -157,6 +161,7 @@ export class AgentLiveKit extends System {
     const track = this.localTrack;
     const source = this.audioSource;
     this.room = null;
+    this.markLeft();
     // The track and source belong to the old room's publication.
     this.audioSource = null;
     this.localTrack = null;
@@ -290,7 +295,11 @@ export class AgentLiveKit extends System {
     if (!room) return { played: 'none', reason: 'the voice room went away' };
     if (signal?.aborted) return { played: 'none', reason: 'stopped' };
 
+    const left = this.left;
+
     if (!this.audioSource) {
+      // Still joining
+      if (!room.localParticipant) return { played: 'none', reason: 'the voice room has no local participant' };
       console.log('[LiveKit] Creating audio source and track...');
       const audioSource = new AudioSource(sampleRate, numChannels);
       const localTrack = LocalAudioTrack.createAudioTrack('agent-voice', audioSource);
@@ -298,7 +307,6 @@ export class AgentLiveKit extends System {
       const options = new TrackPublishOptions();
       options.source = TrackSource.SOURCE_MICROPHONE;
       console.log('[LiveKit] Publishing track to room...');
-      if (!room.localParticipant) return { played: 'none', reason: 'the voice room has no local participant' };
       try {
         await room.localParticipant.publishTrack(localTrack, options);
       } catch (error) {
@@ -317,8 +325,9 @@ export class AgentLiveKit extends System {
     }
     const audioSource = this.audioSource;
 
-    const silence = new Int16Array(samplesPerFrame);
-    await audioSource.captureFrame(new AudioFrame(silence, sampleRate, numChannels, silence.length));
+    // A frame handed over when the room goes away may never be answered: not waited for any longer
+    const take = (samples: Int16Array) => Promise.race([audioSource.captureFrame(new AudioFrame(samples, sampleRate, numChannels, samples.length)), left]);
+    await take(new Int16Array(samplesPerFrame));
     console.log('[LiveKit] Streaming audio frames...');
     const totalFrames = Math.ceil(int16.length / samplesPerFrame);
     const startTime = Date.now();
@@ -342,9 +351,12 @@ export class AgentLiveKit extends System {
         break;
       }
 
-      const slice = int16.slice(i, i + samplesPerFrame);
-      const frame = new AudioFrame(slice, sampleRate, numChannels, slice.length);
-      await audioSource.captureFrame(frame);
+      await take(int16.slice(i, i + samplesPerFrame));
+      // The room went away with this frame (as the last one, it would pass for all of the audio)
+      if (this.room !== room) {
+        stoppedWhy = ended();
+        break;
+      }
       sent++;
       progress.frames++;
     }

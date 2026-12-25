@@ -391,7 +391,8 @@ describe('AgentLiveKit playback outcome', () => {
         if (p.progress.frames === 1) end(p);
       });
       await vi.advanceTimersByTimeAsync(100);
-      expect([p.progress.frames, p.state.ended]).toEqual([2, true]);
+      // The second frame counts, unless the room went away with it
+      expect([p.progress.frames, p.state.ended]).toEqual([reason === 'stopped' ? 2 : 1, true]);
       await expect(p.outcome).resolves.toEqual({ played: 'partial', reason });
     });
   });
@@ -486,15 +487,52 @@ describe('AgentLiveKit playback outcome', () => {
       expect(released.filter((step) => step !== 'room left')).toEqual(['closed TR_1', 'source closed']);
     });
 
+    it.each([
+      ['while the last frame is being taken', 3, async () => {}, { played: 'partial', reason: 'the voice room went away' }, 1],
+      ['while a frame is taken that never comes back', 3, () => new Promise<void>(() => {}), { played: 'partial', reason: 'the voice room went away' }, 1],
+      ['while the lead-in silence is taken and never comes back', 1, () => new Promise<void>(() => {}), { played: 'none', reason: 'the voice room went away' }, 0],
+    ])('does not count the frame under way: lost %s', async (_when, at, taken, outcome, frames) => {
+      const livekit = await joined();
+      rooms[0].localParticipant.publishTrack.mockImplementation(async (track: any) => {
+        track.source.captureFrame.mockImplementation(() => {
+          if (track.source.captureFrame.mock.calls.length !== at) return Promise.resolve();
+          rooms[0].lose(3);
+          return taken();
+        });
+      });
+      const progress = { frames: 0 };
+      // Two frames after the lead-in silence
+      await expect(livekit.publishAudioStream(mp3(2), { progress })).resolves.toEqual(outcome);
+      expect(progress.frames).toBe(frames);
+    });
+
+    it('makes no voice track while the room is still being joined', async () => {
+      rooms.length = 0;
+      tracks.length = 0;
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      const livekit = new AgentLiveKit(worldOnLk());
+      const joining = livekit.deserialize(opts);
+      await vi.waitFor(() => expect(rooms).toHaveLength(1));
+      vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValue(new Int16Array(4800));
+      const participant = rooms[0].localParticipant;
+      rooms[0].localParticipant = undefined;
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'the voice room has no local participant' });
+      expect(tracks).toEqual([]);
+      rooms[0].localParticipant = participant;
+      rooms[0].resolveConnect();
+      await joining;
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'all' });
+    });
+
     it('while a reply is spoken: the reply is posted as text, and so is the next one', async () => {
       const livekit = await joined();
       const utils = await import('../utils');
       vi.spyOn(utils, 'generateSpeech').mockResolvedValue(mp3(3));
       const publish = rooms[0].localParticipant.publishTrack;
       publish.mockImplementation(async (track: any) => {
-        // After the lead-in silence and one frame
+        // With the second frame after the lead-in silence
         track.source.captureFrame.mockImplementation(async () => {
-          if (track.source.captureFrame.mock.calls.length === 2) rooms[0].lose(3);
+          if (track.source.captureFrame.mock.calls.length === 3) rooms[0].lose(3);
         });
       });
       const first = await deliverOver(livekit, { text: 'Hello there!' });
