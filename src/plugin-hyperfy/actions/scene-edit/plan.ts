@@ -3,6 +3,7 @@ import { AnthropicRefusalError } from '../../../anthropic-models';
 import { AiBudgetExceededError, forPurpose } from '../../../usage-budget';
 import { MAX_OPERATIONS_PER_REQUEST } from '../../lib/edit-plan';
 import { errorText } from '../../lib/error-text';
+import { IMPORT_NOT_REQUESTED } from '../../lib/requested-url';
 import { TurnCancelled } from '../../lib/turn-context';
 
 const MAX_RETRIES = 3;
@@ -20,7 +21,7 @@ const sceneEditOperationExtractionTemplate = `
   - "import": Add a new entity into the scene → requires:
     - "position": [x, y, z]
     - "rotation": [x, y, z, w]
-    - "target": must be a URL to the asset (e.g. https://assets.hyperfy.io/model.glb)
+    - "target": the URL to the asset (e.g. https://assets.hyperfy.io/model.glb), exactly as it is written in the Received Message: add no scheme, shorten nothing, encode nothing. No other URL is imported.
   
   # Output Format:
   Return a single JSON object with an **"operations"** array inside. Each item must match one of these two formats:
@@ -103,6 +104,7 @@ const sceneEditOperationExtractionTemplate = `
   - If a duplicate operation is required, use the original 'target'; the system will assign the new ID.
   - To move, rotate, scale or delete a copy made earlier in the same plan, use "targetRef": "<the label given in that duplicate's 'as'>" instead of "target". Never guess the copy's ID.
   - A plan runs at most ${MAX_OPERATIONS_PER_REQUEST} operations.
+  - If the user asks for an import but the Received Message holds no URL for it, return a failed operation for it with "success": false and "reason": "${IMPORT_NOT_REQUESTED}", and leave out the steps that depend on it (for example deleting what it was to replace).
   - If an entity cannot be found, return a failed operation with "success": false and a clear reason.
   - Format all vector parameters as arrays (e.g., [x, y, z]).
   - Maintain the order of operations as implied by the user.

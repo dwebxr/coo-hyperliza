@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { IMPORT_NOT_REQUESTED } from '../lib/requested-url';
 import { BuildManager, type EditGuard, importByteCap } from './build-manager';
 import { SceneEditStopped } from '../lib/authorization';
 import { uploadAsset } from '../lib/asset-upload';
@@ -31,13 +32,14 @@ interface ApiRequest {
 }
 
 function setup() {
-  const auth = { allowed: true, live: true };
+  const auth = { allowed: true, live: true, named: true };
   const guard: EditGuard = {
     world: null,
     check() {
       if (!auth.live) throw new SceneEditStopped('the connection to the world changed');
       if (!auth.allowed) throw new SceneEditStopped('the requester is not a builder in this world');
     },
+    mayImport: () => auth.named,
   };
   const app = { onUploaded: vi.fn(), destroy: vi.fn() };
   const entity = {
@@ -398,6 +400,18 @@ describe('BuildManager reports what each operation did', () => {
 });
 
 describe('BuildManager downloads imports under the network policy', () => {
+  it('asks its guard first: a URL the request does not name is not requested, and the avatar goes nowhere', async () => {
+    const { guard, world, effects, manager, auth } = setup();
+    const { cdn, internal } = await download(world, glb);
+    const mayImport = vi.spyOn(guard, 'mayImport');
+    auth.named = false;
+    await expect(manager.importEntity(guard, 'https://cdn.test/thing.glb', [5, 0, 5])).resolves.toEqual({ outcome: 'failed', reason: IMPORT_NOT_REQUESTED });
+    expect(mayImport.mock.calls).toEqual([['https://cdn.test/thing.glb']]);
+    expect(cdn.connections + internal.connections).toBe(0);
+    expect(effects()).toEqual(none);
+    expect(world.controls.goto).not.toHaveBeenCalled();
+  });
+
   it.each([
     ["the agent's own API port", 'http://127.0.0.1:3000/api/agents/x.glb'],
     ['a loopback address over https', 'https://127.0.0.1/thing.glb'],

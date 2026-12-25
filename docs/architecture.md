@@ -57,6 +57,7 @@ src/
 │   │   ├── offline-reply.ts     # Replies when the Claude budget is used up
 │   │   ├── snapshot-choice.ts   # How to look, chosen from the player's words
 │   │   ├── edit-plan.ts         # The scene-edit plan a model may ask for, read as data
+│   │   ├── requested-url.ts     # Whether a request names a URL: the only ones an edit imports
 │   │   ├── move-outcome.ts      # What the agent says of a walk that did not arrive
 │   │   ├── action-result.ts     # What an action returns to elizaOS; telling the requester it failed
 │   │   ├── model-output.ts      # Typed reads of loosely shaped model output

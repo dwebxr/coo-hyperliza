@@ -384,7 +384,8 @@ describe('a scene edit that loses its authorization while it runs', () => {
     return { world, send, box: world.entities.items.get('box')! };
   }
 
-  function liveEdit(operations: unknown[], models: Record<string, unknown>) {
+  /** `request`: what the builder asked, when it matters (an import has to be named in it) */
+  function liveEdit(operations: unknown[], models: Record<string, unknown>, request?: string) {
     const first = worldWith(1);
     const sendMessage = vi.fn();
     // Real sessions: the one the edit's turn starts on, and whatever replaces it
@@ -400,7 +401,7 @@ describe('a scene edit that loses its authorization while it runs', () => {
       models: { [ModelType.OBJECT_LARGE]: { operations }, [ModelType.TEXT_SMALL]: summary, ...models },
     });
     const turnSession = connection.session;
-    const edit = () => turnSession.runTurn({ origin: 'chat', requesterId: 'builder-1' }, () => run(runtime, recorded, 'HYPERFY_EDIT_ENTITY'));
+    const edit = () => turnSession.runTurn({ origin: 'chat', requesterId: 'builder-1' }, () => run(runtime, recorded, 'HYPERFY_EDIT_ENTITY', request === undefined ? {} : { message: { content: { text: request, source: 'hyperfy' } } }));
     return { first, connection, reconnect, sendMessage, recorded, useModel, edit, runtime };
   }
 
@@ -584,7 +585,8 @@ describe('a scene edit that loses its authorization while it runs', () => {
 
   it('logs, summarises and records an import target without its credentials or signed query', async () => {
     const target = 'https://user:secret-pw@cdn.example/a.glb?token=signed-secret#frag-secret';
-    const ctx = liveEdit([{ success: true, operation: 'import', target, parameters: {}, description: 'Imported it' }], {});
+    const ctx = liveEdit([{ success: true, operation: 'import', target, parameters: {}, description: 'Imported it' }], {}, `add ${target}`);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
     const lines: string[] = [];
     for (const level of ['warn', 'error', 'info'] as const) vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
     vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
@@ -607,7 +609,7 @@ describe('a scene edit that loses its authorization while it runs', () => {
     ['an operation this action does not know', 'download', ' https://cdn.example/a.glb?token=signed-secret'],
     ['an operation that is not text', { toString: (): string => 'import' }, ' https://cdn.example/a.glb?token=signed-secret'],
   ])('logs, summarises and records nothing of the signed query or credentials of %s', async (_what, operation, target) => {
-    const ctx = liveEdit([{ success: true, operation, target, parameters: { position: [0, 1, 0] }, description: 'Did it' }, { success: false, operation, target, reason: 'not possible' }], {});
+    const ctx = liveEdit([{ success: true, operation, target, parameters: { position: [0, 1, 0] }, description: 'Did it' }, { success: false, operation, target, reason: 'not possible' }], {}, `add ${target}`);
     const lines: string[] = [];
     for (const level of ['warn', 'error', 'info', 'debug'] as const) vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
     for (const level of ['warn', 'error', 'info', 'log', 'debug'] as const) vi.spyOn(console, level).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));

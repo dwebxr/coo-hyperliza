@@ -34,7 +34,8 @@ const operation = z
     z.object({ operation: z.literal('scale'), ...onEntity, parameters: z.object({ scale: vec3 }) }),
     z.object({
       operation: z.literal('import'),
-      // A URL; which ones may be imported is the build manager's and the network policy's to say
+      // A URL; which ones may be imported is not the plan's to say: the request has to name it
+      // (lib/requested-url.ts), and the build manager and the network policy have to take it
       target,
       // Left out: the origin, facing forward
       parameters: z.object({ position: vec3.nullish(), rotation: quat.nullish() }).nullish(),

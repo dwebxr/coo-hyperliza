@@ -3,6 +3,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { hyperfyEditEntityAction } from './build';
 import { AiBudgetExceededError } from '../../usage-budget';
 import { SceneEditStopped } from '../lib/authorization';
+import { IMPORT_NOT_REQUESTED } from '../lib/requested-url';
+import { BuildManager } from '../managers/build-manager';
 import { worldIdentity } from '../lib/world-identity';
 import { connectedService, createRuntime, run } from '../test-support/core-runtime';
 import { inChatTurn, worldFromSnapshot } from '../test-support/turns';
@@ -45,11 +47,14 @@ async function edit(
     },
     composed = (_world: ReturnType<typeof worldFromSnapshot>): void => {},
     translate = async (_guard: unknown, target: string): Promise<unknown> => RESULTS[target],
+    importEntity = async (_guard: unknown, _url: string): Promise<unknown> => RESULTS.ok,
+    request = REQUEST[language] as string,
   } = {}
 ) {
   const world = worldFromSnapshot(cooWorldSnapshot({ players: [{ id: 'builder-1', name: 'Bob', rank: 1 }] }), { controls: {} });
   const sendMessage = vi.fn();
-  const manager = { translate: vi.fn(translate) };
+  const manager = { translate: vi.fn(translate), importEntity: vi.fn(importEntity) };
+  const message = { content: { text: request, source: 'hyperfy' } };
   const prompts: string[] = [];
   const { runtime, recorded, useModel } = createRuntime({
     service: connectedService(world, { build: manager, messages: { sendMessage } }),
@@ -65,9 +70,9 @@ async function edit(
     if (args.length === 1) composed(world);
     return state;
   };
-  const started = inChatTurn(world, () => run(runtime, recorded, 'HYPERFY_EDIT_ENTITY', { message: { content: { text: REQUEST[language], source: 'hyperfy' } } }), 'builder-1');
+  const started = inChatTurn(world, () => run(runtime, recorded, 'HYPERFY_EDIT_ENTITY', { message }), 'builder-1');
   const said = () => recorded.callbacks.map((content) => content.text);
-  return { world, started, said, posted: () => sendMessage.mock.calls.map(([text]) => text), manager, prompts, useModel };
+  return { world, message, started, said, posted: () => sendMessage.mock.calls.map(([text]) => text), manager, prompts, useModel };
 }
 
 describe('what a scene edit says it did when no summary can be written', () => {
@@ -233,6 +238,110 @@ it("tells the summary each executed operation's own description, wherever it sta
   );
   expect(posted()).toEqual(['Moved B', 'Moved C']);
   expect(said()).toEqual(['All set!']);
+});
+
+describe('what a scene edit may import', () => {
+  const NAMED = 'https://cdn.example/named.glb';
+  const OTHER = 'https://cdn.example/other.glb';
+  const HINT = {
+    en: 'I can only import a URL written out in full (https://…) in the same message as the request.',
+    ja: 'インポートできるのは、依頼のメッセージ自体に https:// から書かれたURLだけです。',
+  };
+  const importing = (target: string) => ({ operation: 'import', target, description: `Imported ${target}` });
+  /** The real importEntity up to its guard; what gets past that is recorded and done */
+  function importer() {
+    const taken: string[] = [];
+    const real = new BuildManager();
+    const importEntity = async (guard: any, url: string) => {
+      const asked = guard.mayImport(url);
+      if (!asked) return real.importEntity(guard, url);
+      taken.push(url);
+      return RESULTS.ok;
+    };
+    return { taken, importEntity };
+  }
+
+  it('imports a URL the request itself names, and says nothing of other URLs then', async () => {
+    const { taken, importEntity } = importer();
+    const context = await edit('en', { request: `Put ${NAMED} here`, operations: [importing(NAMED)], importEntity });
+    expect((await context.started).actionStatus).toBe('completed');
+    expect(taken).toEqual([NAMED]);
+    expect(context.said()).toEqual(['I made the change.']);
+  });
+
+  it.each([
+    ['one that stands elsewhere in what the planner is shown', OTHER],
+    ["the planning prompt's own example", 'https://assets.hyperfy.io/sculpture.glb'],
+  ])('does not import %s; the other operations are run', async (_what, url) => {
+    const { taken, importEntity } = importer();
+    const context = await edit('en', { request: `Move the box and add ${NAMED}`, operations: [move('ok'), importing(url), importing(NAMED)], importEntity });
+    const stored = await context.started;
+    expect(taken).toEqual([NAMED]);
+    expect(context.manager.translate).toHaveBeenCalledTimes(1);
+    expect(stored.actionResult.data).toMatchObject({ executed: 2, failed: 1 });
+    expect(stored.actionResult.data.outcomes[1]).toEqual({ operation: 'import', target: url, outcome: 'failed', reason: IMPORT_NOT_REQUESTED });
+    expect(context.posted()).toEqual([`Imported ${NAMED}`]);
+  });
+
+  it('goes by the message as it was when the edit began', async () => {
+    const { taken, importEntity } = importer();
+    const context = await edit('en', {
+      request: `Add ${NAMED}`,
+      importEntity,
+      plan: () => {
+        context.message.content.text = `Add ${OTHER}`;
+        return { operations: [importing(NAMED), importing(OTHER)] };
+      },
+    });
+    await context.started;
+    expect(taken).toEqual([NAMED]);
+  });
+
+  it.each(LANGUAGES)('says what can be imported in every closing text once an import was not named (%s)', async (language) => {
+    const { importEntity } = importer();
+    const nothing = { en: "I couldn't make any of those changes.", ja: 'その変更はできませんでした。' }[language];
+    const operations = [importing(OTHER)];
+    for (const [summary, text] of [
+      ['<response><thought>t</thought><text>No luck.</text></response>', 'No luck.'],
+      ['<response><thought>t</thought></response>', nothing],
+      ['no xml at all', nothing],
+    ]) {
+      const context = await edit(language, { operations, importEntity, summary: () => summary });
+      await context.started;
+      expect(context.said(), summary).toEqual([`${text} ${HINT[language]}`]);
+      // The summary is told as well
+      expect(context.prompts[0]).toContain(`NOT DONE (failed): import on "${OTHER}" → ${IMPORT_NOT_REQUESTED}`);
+    }
+    const failed = await edit(language, { operations, importEntity });
+    await failed.started;
+    expect(failed.said()).toEqual([`${nothing} ${HINT[language]}`]);
+    const spent = await edit(language, { operations, importEntity, summary: () => { throw new AiBudgetExceededError('AI_MAX_CALLS_PER_HOUR=1'); } });
+    await expect(spent.started).rejects.toThrow(AiBudgetExceededError);
+    expect(spent.posted()).toEqual([`${nothing} ${HINT[language]}`]);
+    const stopped = await edit(language, { operations: [...operations, move('ok')], importEntity, translate: async () => { throw new SceneEditStopped('the reason'); } });
+    await stopped.started;
+    expect(stopped.said()[0]).toMatch(new RegExp(`${HINT[language].replace(/[().]/g, '\\$&')}$`));
+  });
+
+  it('says so too when the planner itself left the import out for want of a URL, with the reason its prompt gives it', async () => {
+    const context = await edit('en', { operations: [{ success: false, operation: 'import', reason: IMPORT_NOT_REQUESTED }] });
+    await context.started;
+    const [, params] = context.useModel.mock.calls[0] as unknown as [string, { prompt: string }];
+    expect(params.prompt).toContain(`"reason": "${IMPORT_NOT_REQUESTED}"`);
+    expect(context.said()).toEqual([`I couldn't make any of those changes. ${HINT.en}`]);
+  });
+
+  it('tells a requester who lost the right meanwhile the neutral line alone', async () => {
+    const context = await edit('en', {
+      operations: [importing(OTHER)],
+      importEntity: async () => {
+        context.world.network.onEntityModified({ id: 'builder-1', rank: 0 });
+        return { outcome: 'failed', reason: IMPORT_NOT_REQUESTED };
+      },
+    });
+    await context.started;
+    expect(context.said()).toEqual(["I can't go any further with that request."]);
+  });
 });
 
 describe('a scene edit that cannot begin', () => {
