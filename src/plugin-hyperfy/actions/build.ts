@@ -4,6 +4,7 @@ import { actionFailed, tellFailure } from '../lib/action-result';
 import { AGENT_NOT_BUILDER, AGENT_RANK_UNKNOWN, EDIT_ENTITY_ACTION, SceneEditStopped, readSceneEditsMode, sceneEditRefusal, sceneEditStillAllowed } from '../lib/authorization';
 import type { EditGuard } from '../managers/build-manager';
 import { planLabelProblem } from '../lib/edit-plan';
+import { namesUrl } from '../lib/requested-url';
 import { isJapanese } from '../lib/simple-commands';
 import { currentTurn } from '../lib/turn-context';
 import { runSceneEdit } from './scene-edit/execute';
@@ -45,7 +46,9 @@ export const hyperfyEditEntityAction: Action = {
     // Checked first, so a refused request costs no model call: only a builder who asked in chat or voice
     const turn = currentTurn();
     const refusal = sceneEditRefusal(turn);
-    const japanese = isJapanese(message.content?.text ?? '');
+    // The request in its own words, as they are now: what it names may be imported, nothing else
+    const requestText = typeof message.content?.text === 'string' ? message.content.text : '';
+    const japanese = isJapanese(requestText);
     if (refusal || !turn) {
       logger.warn(`[EDIT_ENTITY Action] Refused: ${refusal}`);
       if (turn?.requesterId) {
@@ -82,6 +85,7 @@ export const hyperfyEditEntityAction: Action = {
         const reason = stillAllowed();
         if (reason) throw new SceneEditStopped(reason);
       },
+      mayImport: (url) => namesUrl(requestText, url),
       signal: turn.signal,
     };
     // Posted while the turn runs (core holds callback content until the handler returns), and only

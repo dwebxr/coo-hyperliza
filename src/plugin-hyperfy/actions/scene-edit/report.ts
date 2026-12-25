@@ -5,6 +5,7 @@ import { actionFailed, actionSucceeded } from '../../lib/action-result';
 import { EDIT_ENTITY_ACTION, reportsPrivilegedAction } from '../../lib/authorization';
 import { errorText } from '../../lib/error-text';
 import { readString } from '../../lib/model-output';
+import { IMPORT_NOT_REQUESTED } from '../../lib/requested-url';
 import { oneLine } from '../../lib/text';
 import { TurnCancelled } from '../../lib/turn-context';
 import type { SceneEditRun } from './execute';
@@ -19,6 +20,10 @@ const STOPPED_JA = '編集の途中で止めました。';
 // All a requester who may no longer have the world edited is told at the end: nothing about the scene
 const NO_LONGER_EN = "I can't go any further with that request.";
 const NO_LONGER_JA = 'そのご依頼はこれ以上お手伝いできません。';
+// Added to whatever closes an edit that left an import out because the request does not name its URL.
+// Without a "https://", which speech would leave out as a link (managers/voice-playback.ts)
+const IMPORT_HINT_EN = 'I can only import a URL that is written out in full in the same message as the request.';
+const IMPORT_HINT_JA = 'インポートできるのは、依頼のメッセージ自体に省略せずに書かれたURLだけです。';
 
 interface OutcomeCounts {
   executed: number;
@@ -143,11 +148,14 @@ export async function reportSceneEdit({ outcomes, descriptions, stopped }: Scene
         resultData
       );
 
+  const importHint = outcomes.some((o) => o.operation === 'import' && o.reason === IMPORT_NOT_REQUESTED) ? ` ${japanese ? IMPORT_HINT_JA : IMPORT_HINT_EN}` : '';
+  const countsText = `${outcomeText(counts, japanese)}${importHint}`;
+
   if (stopped) {
     // No summary call: say what happened as it is (to a requester who may still build)
     await finish({
       thought: `Stopped editing: ${stopped}.`,
-      text: `${japanese ? STOPPED_JA : STOPPED_EN} ${outcomeText(counts, japanese)}`,
+      text: `${japanese ? STOPPED_JA : STOPPED_EN} ${countsText}`,
       actions: [EDIT_ENTITY],
       source: 'hyperfy',
     });
@@ -197,13 +205,13 @@ export async function reportSceneEdit({ outcomes, descriptions, stopped }: Scene
       }
       // The edits stand: say what was done now (callback content would be lost with the
       // error), then let the turn's caller handle the used-up budget or the refusal
-      postNow(outcomeText(counts, japanese));
+      postNow(countsText);
       throw err;
     }
     logger.error(`[EDIT_ENTITY Action] Final summarization failed: ${errorText(err)}`);
     await finish({
       thought: 'Scene edits finished, but the summary could not be written.',
-      text: outcomeText(counts, japanese),
+      text: countsText,
     });
     return result;
   }
@@ -213,7 +221,7 @@ export async function reportSceneEdit({ outcomes, descriptions, stopped }: Scene
     logger.error('[EDIT_ENTITY Action] Failed to parse summary XML.');
     await finish({
       thought: 'Could not interpret response XML.',
-      text: outcomeText(counts, japanese),
+      text: countsText,
     });
     return result;
   }
@@ -221,8 +229,8 @@ export async function reportSceneEdit({ outcomes, descriptions, stopped }: Scene
   await finish({
     ...response,
     thought: readString(response, 'thought') || 'Finished with scene edits.',
-    // A summary with no text says what the counts say, never more
-    text: readString(response, 'text') || outcomeText(counts, japanese),
+    // A summary with no text says what the counts say, and no more of what was done
+    text: `${readString(response, 'text') || outcomeText(counts, japanese)}${importHint}`,
     emote: readString(response, 'emote') || '',
   });
   return result;

@@ -5,6 +5,7 @@ import { hashFile } from '../hyperfy/src/core/utils-client.js'
 import { resolveUrl } from "../utils.js";
 import { SceneEditStopped } from "../lib/authorization";
 import { describeUrl } from "../lib/log-url";
+import { IMPORT_NOT_REQUESTED } from "../lib/requested-url";
 import { MAX_MODEL_BYTES, SafeFetchError, worldNet } from "../lib/net-policy";
 import type { MoveOutcome } from "../systems/controls";
 import { outgoingPacketProblem } from "../lib/world-protocol";
@@ -33,6 +34,8 @@ export function importByteCap(worldMaxUploadMb: unknown): number {
 export interface EditGuard {
   readonly world: any;
   check(): void;
+  /** Whether the request names this URL (lib/requested-url.ts): no other is imported. */
+  mayImport(url: string): boolean;
   /** The request's turn: a walk the edit started stops when it fires. */
   readonly signal?: AbortSignal;
 }
@@ -293,11 +296,12 @@ export class BuildManager {
     position?: any,
     quaternion?: any
   ): Promise<EditResult> {
+    if (!guard.mayImport(url)) return failed(IMPORT_NOT_REQUESTED)
     if (typeof url !== 'string' || !/^(https?|asset):\/\//.test(url)) {
       console.warn(`[BuildManager] importEntity: rejected url (only http://, https:// and asset:// are allowed): ${describeUrl(url)}`)
       return failed('only http(s):// and asset:// URLs can be imported')
     }
-    const ext = url.split('?')[0].split('.').pop()?.toLowerCase()
+    const ext = url.split(/[?#]/)[0].split('.').pop()?.toLowerCase()
     if (ext !== 'hyp' && ext !== 'glb' && ext !== 'vrm') return failed('only .hyp, .glb and .vrm files can be imported')
     // Left out: the origin, facing forward. Given but not what the server accepts: refused, as the
     // server would refuse the whole app
@@ -331,7 +335,7 @@ export class BuildManager {
       console.error(`[BuildManager] importEntity: fetch failed with ${resp.status} ${resp.statusText} for ${describeUrl(url)}`)
       return failed(`download failed (HTTP ${resp.status})`)
     }
-    const file = new File([new Uint8Array(resp.body)], url.split('?')[0].split('/').pop() ?? '', { type: resp.headers['content-type'] ?? '' })
+    const file = new File([new Uint8Array(resp.body)], url.split(/[?#]/)[0].split('/').pop() ?? '', { type: resp.headers['content-type'] ?? '' })
 
     const notThere = await this.walkTo(guard, position[0], position[2]);
     if (notThere) return notThere;
