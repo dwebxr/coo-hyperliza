@@ -1,3 +1,4 @@
+import { getEventListeners } from 'node:events';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
@@ -443,7 +444,7 @@ describe('AgentLiveKit playback outcome', () => {
       rooms[0].resolveConnect();
       rooms[0].lose(3);
       await joining;
-      expect(lines('warn').filter((line) => line.includes('voice room'))).toHaveLength(1);
+      expect(lines('warn').filter((line) => line.includes('voice room'))).toEqual(['[LiveKit] The connection to the voice room was lost (no reason given): replies go out as text']);
       await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'not connected to a voice room' });
     });
 
@@ -487,23 +488,57 @@ describe('AgentLiveKit playback outcome', () => {
       expect(released.filter((step) => step !== 'room left')).toEqual(['closed TR_1', 'source closed']);
     });
 
-    it.each([
-      ['while the last frame is being taken', 3, async () => {}, { played: 'partial', reason: 'the voice room went away' }, 1],
-      ['while a frame is taken that never comes back', 3, () => new Promise<void>(() => {}), { played: 'partial', reason: 'the voice room went away' }, 1],
-      ['while the lead-in silence is taken and never comes back', 1, () => new Promise<void>(() => {}), { played: 'none', reason: 'the voice room went away' }, 0],
-    ])('does not count the frame under way: lost %s', async (_when, at, taken, outcome, frames) => {
+    /** Plays two frames of audio; `at` is the capture (1: the lead-in silence) that is held until the test answers it */
+    async function held(at: number) {
       const livekit = await joined();
-      rooms[0].localParticipant.publishTrack.mockImplementation(async (track: any) => {
-        track.source.captureFrame.mockImplementation(() => {
-          if (track.source.captureFrame.mock.calls.length !== at) return Promise.resolve();
-          rooms[0].lose(3);
-          return taken();
+      let answer!: () => void;
+      const holding = new Promise<void>((resolve) => {
+        rooms[0].localParticipant.publishTrack.mockImplementation(async (track: any) => {
+          track.source.captureFrame.mockImplementation(() => {
+            if (track.source.captureFrame.mock.calls.length !== at) return Promise.resolve();
+            resolve();
+            return new Promise<void>((done) => (answer = done));
+          });
         });
       });
       const progress = { frames: 0 };
-      // Two frames after the lead-in silence
-      await expect(livekit.publishAudioStream(mp3(2), { progress })).resolves.toEqual(outcome);
-      expect(progress.frames).toBe(frames);
+      const outcome = livekit.publishAudioStream(mp3(2), { progress });
+      await holding;
+      // The capture is being waited for by now
+      await new Promise((resolve) => setImmediate(resolve));
+      return { livekit, progress, outcome, answer };
+    }
+
+    it.each([
+      ['is lost', async () => rooms[0].lose(3)],
+      ['is left', async (livekit: AgentLiveKit) => livekit.disconnectRoom()],
+      ['is replaced', async (livekit: AgentLiveKit) => void livekit.deserialize(opts)],
+    ])('a frame under way when the room %s is neither waited for nor counted', async (_what, end) => {
+      for (const [at, played, frames] of [[1, 'none', 0], [2, 'none', 0], [3, 'partial', 1]] as const) {
+        const { livekit, progress, outcome } = await held(at);
+        await end(livekit);
+        // The capture is never answered
+        await expect(outcome).resolves.toEqual({ played, reason: 'the voice room went away' });
+        expect(progress.frames).toBe(frames);
+        await livekit.disconnectRoom();
+      }
+    });
+
+    it('does not count the last frame when the connection is gone already, though the room has not said so yet', async () => {
+      const { progress, outcome, answer } = await held(3);
+      rooms[0].connected = false;
+      answer();
+      await expect(outcome).resolves.toEqual({ played: 'partial', reason: 'the voice room went away' });
+      expect(progress.frames).toBe(1);
+    });
+
+    it('keeps nothing waiting for the end of the room once a playback is over', async () => {
+      const livekit = await joined();
+      const add = vi.spyOn(AbortSignal.prototype, 'addEventListener');
+      await livekit.publishAudioStream(mp3(2));
+      const signals = [...new Set(add.mock.contexts as AbortSignal[])];
+      expect(signals).toHaveLength(1);
+      expect(getEventListeners(signals[0], 'abort')).toEqual([]);
     });
 
     it('makes no voice track while the room is still being joined', async () => {

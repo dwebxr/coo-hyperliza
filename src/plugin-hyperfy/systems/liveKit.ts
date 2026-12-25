@@ -74,9 +74,8 @@ export class AgentLiveKit extends System {
   private localTrack: LocalAudioTrack | null = null;
   /** Bumped by every join and every teardown: a join that is no longer the latest stops */
   private joinId = 0;
-  /** Resolves once the current room is left or lost (`markLeft`) */
-  private left: Promise<void> = Promise.resolve();
-  private markLeft = () => { };
+  /** Fires once the current room is left or lost; a new one for each room */
+  private left = new AbortController();
 
   constructor(world: any) {
     super(world);
@@ -111,7 +110,7 @@ export class AgentLiveKit extends System {
     console.log('[LiveKit] Connecting to:', describeUrl(wsUrl));
     const room = new Room();
     this.room = room;
-    this.left = new Promise((resolve) => (this.markLeft = resolve));
+    this.left = new AbortController();
     try {
       await room.connect(wsUrl, token, {
         autoSubscribe: true,
@@ -161,7 +160,7 @@ export class AgentLiveKit extends System {
     const track = this.localTrack;
     const source = this.audioSource;
     this.room = null;
-    this.markLeft();
+    this.left.abort();
     // The track and source belong to the old room's publication.
     this.audioSource = null;
     this.localTrack = null;
@@ -295,7 +294,7 @@ export class AgentLiveKit extends System {
     if (!room) return { played: 'none', reason: 'the voice room went away' };
     if (signal?.aborted) return { played: 'none', reason: 'stopped' };
 
-    const left = this.left;
+    const left = this.left.signal;
 
     if (!this.audioSource) {
       // Still joining
@@ -325,14 +324,26 @@ export class AgentLiveKit extends System {
     }
     const audioSource = this.audioSource;
 
-    // A frame handed over when the room goes away may never be answered: not waited for any longer
-    const take = (samples: Int16Array) => Promise.race([audioSource.captureFrame(new AudioFrame(samples, sampleRate, numChannels, samples.length)), left]);
+    // A frame handed over when the room goes away may never be answered: not waited for any longer.
+    // The listener is taken off after each frame, as the room lives on for any number of them.
+    const take = async (samples: Int16Array) => {
+      let stopWaiting!: () => void;
+      const gone = new Promise<void>((resolve) => (stopWaiting = resolve));
+      left.addEventListener('abort', stopWaiting, { once: true });
+      try {
+        await Promise.race([audioSource.captureFrame(new AudioFrame(samples, sampleRate, numChannels, samples.length)), gone]);
+      } finally {
+        left.removeEventListener('abort', stopWaiting);
+      }
+    };
     await take(new Int16Array(samplesPerFrame));
     console.log('[LiveKit] Streaming audio frames...');
     const totalFrames = Math.ceil(int16.length / samplesPerFrame);
     const startTime = Date.now();
     let sent = 0;
-    const ended = () => (signal?.aborted ? 'stopped' : this.room !== room ? 'the voice room went away' : '');
+    // The connection can be gone a moment before the room says so
+    const roomGone = () => this.room !== room || !room.isConnected;
+    const ended = () => (signal?.aborted ? 'stopped' : roomGone() ? 'the voice room went away' : '');
     let stoppedWhy = '';
 
     for (let i = 0; i < int16.length; i += samplesPerFrame) {
@@ -353,7 +364,7 @@ export class AgentLiveKit extends System {
 
       await take(int16.slice(i, i + samplesPerFrame));
       // The room went away with this frame (as the last one, it would pass for all of the audio)
-      if (this.room !== room) {
+      if (roomGone()) {
         stoppedWhy = ended();
         break;
       }
