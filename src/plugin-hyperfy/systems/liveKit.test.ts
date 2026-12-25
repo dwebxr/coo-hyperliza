@@ -341,6 +341,52 @@ describe('AgentLiveKit playback outcome', () => {
     expect((livekit as any).audioSource.captureFrame).toHaveBeenCalledTimes(1);
   });
 
+  describe('once a playback has to stop', () => {
+    afterEach(() => vi.useRealTimers());
+
+    /** Plays `frames` frames on a clock the test moves (nothing real is waited for: the audio is decoded at once) */
+    async function playing(frames: number) {
+      const livekit = await joined();
+      await livekit.publishAudioStream(mp3());
+      const capture = (livekit as any).audioSource.captureFrame;
+      capture.mockClear();
+      vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValue(new Int16Array(4800 * frames));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      const stop = new AbortController();
+      const state = { admitted: true, ended: false };
+      const progress = { frames: 0 };
+      const outcome = livekit.publishAudioStream(mp3(), { signal: stop.signal, admit: () => state.admitted, progress }).finally(() => (state.ended = true));
+      return { livekit, capture, stop, state, progress, outcome };
+    }
+    type Playing = Awaited<ReturnType<typeof playing>>;
+    const ways: [string, (p: Playing) => void, string][] = [
+      ['its signal fires', (p) => p.stop.abort(), 'stopped'],
+      ['the voice room goes away', (p) => void ((p.livekit as any).room = null), 'the voice room went away'],
+      ['it is no longer admitted', (p) => void (p.state.admitted = false), 'no longer admitted'],
+    ];
+
+    it.each(ways)('plays no further frame when %s while the time of the next one is waited for', async (_what, end, reason) => {
+      const p = await playing(5);
+      await vi.advanceTimersByTimeAsync(150);
+      expect(p.progress.frames).toBe(2);
+      end(p);
+      await vi.advanceTimersByTimeAsync(1_000);
+      await expect(p.outcome).resolves.toEqual({ played: 'partial', reason });
+      // The lead-in silence and the two frames
+      expect([p.progress.frames, p.capture.mock.calls.length]).toEqual([2, 3]);
+    });
+
+    it.each(ways.slice(0, 2))('ends at once, without waiting for the time of the next frame, when %s while a frame is taken', async (_what, end, reason) => {
+      const p = await playing(5);
+      p.capture.mockImplementation(async () => {
+        if (p.progress.frames === 1) end(p);
+      });
+      await vi.advanceTimersByTimeAsync(100);
+      expect([p.progress.frames, p.state.ended]).toEqual([2, true]);
+      await expect(p.outcome).resolves.toEqual({ played: 'partial', reason });
+    });
+  });
+
   describe('a privileged report through the real delivery and voice', () => {
     /** A voice turn delivering `content` over the real VoiceManager and this AgentLiveKit; posts and memories recorded */
     async function deliverOver(livekit: AgentLiveKit, content: any) {
@@ -402,6 +448,38 @@ describe('AgentLiveKit playback outcome', () => {
       expect((livekit as any).audioSource.captureFrame).toHaveBeenCalledTimes(3);
       expect(posted).toEqual([]);
       expect(stored).toEqual([NEUTRAL]);
+    });
+
+    it('cuts the report and says the neutral line when the requester loses the right while it plays', async () => {
+      const livekit = await joined();
+      const { reportsPrivilegedAction } = await import('../lib/authorization');
+      const utils = await import('../utils');
+      const synthesized = vi.spyOn(utils, 'generateSpeech').mockImplementation(async (text: string) => mp3(text === REPORT ? 5 : 1));
+      // The report is five frames long, what follows it one; the clock is the test's to move
+      vi.spyOn(livekit as any, 'convertToPcm').mockImplementation(async (audio: any) => new Int16Array((audio.length - 4) / 2));
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'] });
+      try {
+        let allowed = true;
+        const report = reportsPrivilegedAction({ text: REPORT } as any, { refusal: () => (allowed ? null : 'the requester is no longer a builder'), instead: { text: NEUTRAL } });
+        const captured = () => (livekit as any).audioSource?.captureFrame.mock.calls.length;
+        const delivering = deliverOver(livekit, report);
+        // The lead-in silence and the first frame, then the second
+        await vi.waitUntil(() => captured() === 2, { timeout: 100_000 });
+        const before = Date.now();
+        while (captured() < 3 && Date.now() - before < 1_000) await vi.advanceTimersByTimeAsync(10);
+        expect(captured()).toBe(3);
+        allowed = false;
+        await vi.advanceTimersByTimeAsync(1_000);
+        const { delivery, posted, stored } = await delivering;
+        expect(synthesized.mock.calls.map(([text]) => text)).toEqual([REPORT, NEUTRAL]);
+        expect(delivery).toMatchObject({ spoken: 'all', posted: false, stored: true });
+        // Then the neutral line's: a silence and one frame
+        expect(captured()).toBe(5);
+        expect(posted).toEqual([]);
+        expect(stored).toEqual([NEUTRAL]);
+      } finally {
+        vi.useRealTimers();
+      }
     });
   });
 

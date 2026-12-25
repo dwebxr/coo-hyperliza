@@ -25,9 +25,9 @@ export interface LiveKitInitOptions {
 export interface PublishAudioOptions {
   signal?: AbortSignal;
   /**
-   * Asked right before the first frame of the audio, once it is decoded and its track published
-   * (a reply that reports a privileged action: session/deliver-reply.ts). No: none of the audio is
-   * played (one frame of silence has gone out).
+   * Asked right before each frame of the audio, the first once it is decoded and its track
+   * published (a reply that reports a privileged action: session/deliver-reply.ts). No: the rest is
+   * not played (all of it, at the first frame: only one frame of silence has gone out).
    */
   admit?: () => boolean;
   /** Counts the frames of the audio the room took as they go out, so it holds also when the stream fails or hangs */
@@ -297,26 +297,27 @@ export class AgentLiveKit extends System {
 
     const silence = new Int16Array(samplesPerFrame);
     await audioSource.captureFrame(new AudioFrame(silence, sampleRate, numChannels, silence.length));
-    // After everything that was awaited to get ready, right before the first frame of the audio
-    if (admit && !admit()) return { played: 'none', reason: 'no longer admitted' };
-
     console.log('[LiveKit] Streaming audio frames...');
     const totalFrames = Math.ceil(int16.length / samplesPerFrame);
     const startTime = Date.now();
     let sent = 0;
+    const ended = () => (signal?.aborted ? 'stopped' : this.room !== room ? 'the voice room went away' : '');
+    let stoppedWhy = '';
 
     for (let i = 0; i < int16.length; i += samplesPerFrame) {
-      if (signal?.aborted || this.room !== room) {
-        console.warn('[LiveKit] Audio streaming stopped early');
-        break;
-      }
       const frameIndex = Math.floor(i / samplesPerFrame);
       const expectedTime = startTime + (frameIndex * frameDurationMs);
       const currentTime = Date.now();
 
-      // Wait if we're ahead of schedule
-      if (currentTime < expectedTime) {
+      // Wait if we're ahead of schedule (not when it has ended already)
+      if (!ended() && currentTime < expectedTime) {
         await new Promise(resolve => setTimeout(resolve, expectedTime - currentTime));
+      }
+      // After everything that was awaited, right before the frame goes out
+      stoppedWhy = ended() || (admit && !admit() ? 'no longer admitted' : '');
+      if (stoppedWhy) {
+        console.warn(`[LiveKit] Audio streaming stopped early: ${stoppedWhy}`);
+        break;
       }
 
       const slice = int16.slice(i, i + samplesPerFrame);
@@ -326,7 +327,6 @@ export class AgentLiveKit extends System {
       progress.frames++;
     }
 
-    const stoppedWhy = signal?.aborted ? 'stopped' : 'the voice room went away';
     if (sent === 0) return { played: 'none', reason: stoppedWhy };
     const actualDuration = Date.now() - startTime;
     console.log(`[LiveKit] Audio streaming complete (${sent} of ${totalFrames} frames, ${actualDuration}ms)`);

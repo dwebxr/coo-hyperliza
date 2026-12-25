@@ -137,10 +137,26 @@ async function replyWithoutAi(
   if (reply.kind === 'notice' && throttle && !offlineNotices.allow(key)) return;
   getUsageBudget().recordSkip('offline-reply');
   logger.info(`[Bootstrap] Claude budget reached; answering with a ${reply.kind} instead`);
-  await callback({
-    ...reply.content,
-    ...(message.id ? { inReplyTo: createUniqueUuid(runtime, message.id) } : {}),
-  });
+  // Cancelled before it was delivered: the next message gets the notice, also while this turn is
+  // still held up in its callback
+  const turn = currentTurn();
+  let givenBack = false;
+  const giveBack = () => {
+    if (turnDelivered(turn)) return;
+    offlineNotices.forget(key);
+    givenBack = true;
+  };
+  if (reply.kind === 'notice' && throttle) turn?.signal.addEventListener('abort', giveBack, { once: true });
+  try {
+    await callback({
+      ...reply.content,
+      ...(message.id ? { inReplyTo: createUniqueUuid(runtime, message.id) } : {}),
+    });
+  } finally {
+    turn?.signal.removeEventListener('abort', giveBack);
+    // Cut while it was spoken (known only once the playback has returned): it counts after all
+    if (givenBack && turnDelivered(turn)) offlineNotices.allow(key);
+  }
 }
 
 /** Said without a model call when Claude declined the request. */
@@ -251,7 +267,10 @@ export const messageReceivedHandler = async ({
       }
 
       if (!getUsageBudget().aiAvailable()) {
-        if (addressed) await replyWithoutAi(runtime, message, callback);
+        if (addressed) {
+          turn?.assertLive();
+          await replyWithoutAi(runtime, message, callback);
+        }
         return;
       }
 

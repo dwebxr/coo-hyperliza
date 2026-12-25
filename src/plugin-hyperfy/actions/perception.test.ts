@@ -4,6 +4,7 @@ import { hyperfyScenePerceptionAction } from './perception';
 import { serviceFor, sessionFor, sessionRuntime } from '../test-support/session';
 import { UsageBudget, resetUsageBudget } from '../../usage-budget';
 import { TurnCancelled } from '../lib/turn-context';
+import { AgentControls } from '../systems/controls';
 
 /*
  * The real look action over a real session: the walk to the entity ends as `outcome`, with the
@@ -125,5 +126,61 @@ describe('the look at an entity, after the walk there', () => {
     await near.run();
     expect(near.capture).toHaveBeenCalledWith(expect.anything(), { kind: 'target', position: [0, 0, 12] }, expect.anything());
     expect(near.visionUsed()).toBe(1);
+  });
+});
+
+describe('the look in a direction', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    resetUsageBudget();
+    vi.restoreAllMocks();
+  });
+
+  /** A look to the left over the real controls, as a turn `slot` cancels */
+  function lookLeft() {
+    vi.useFakeTimers();
+    resetUsageBudget(new UsageBudget(noLimits as any));
+    const player = {
+      data: { id: 'coo' },
+      base: { position: new THREE.Vector3(), quaternion: new THREE.Quaternion() },
+      cam: { rotation: new THREE.Euler(0, 0, 0, 'YXZ') },
+    };
+    const world: any = { entities: { player, items: new Map() } };
+    const controls = new AgentControls(world);
+    world.controls = controls;
+    const capture = vi.fn(async () => 'data:image/jpeg;base64,AAAA');
+    const runtime: any = sessionRuntime({
+      composeState: vi.fn(async () => ({ values: {}, data: {}, text: '' })),
+      useModel: vi.fn(async () => '<response><thought>seen</thought><text>A wall.</text></response>'),
+    });
+    const session = sessionFor(world, { runtime, renderPage: { capture } as any });
+    runtime.getService = () => serviceFor(session);
+    const slot = new AbortController();
+    const look = session.runTurn({ origin: 'chat', requesterId: 'p1', cancel: slot.signal }, () =>
+      Promise.resolve(hyperfyScenePerceptionAction.handler(runtime, { content: { text: 'look to your left', metadata: { hyperfyFromId: 'p1' } } } as any, {} as any, {}, vi.fn(async () => []) as any))
+    );
+    return { look, slot, controls, capture, player };
+  }
+  const yaw = (player: any) => new THREE.Euler().setFromQuaternion(player.base.quaternion, 'YXZ').y;
+
+  it('takes the picture facing that way (control)', async () => {
+    const { look, capture, player } = lookLeft();
+    await vi.advanceTimersByTimeAsync(1_000);
+    await look;
+    expect(yaw(player)).toBeCloseTo(Math.PI / 2);
+    expect(capture).toHaveBeenCalledTimes(1);
+  });
+
+  it('leaves the turning alone that began after the look was cancelled', async () => {
+    const { look, slot, controls, capture, player } = lookLeft();
+    const ended = expect(look).rejects.toThrow(TurnCancelled);
+    await vi.advanceTimersByTimeAsync(200);
+    slot.abort();
+    const from = yaw(player);
+    void controls.rotateTo('left', 500);
+    await vi.advanceTimersByTimeAsync(1_000);
+    await ended;
+    expect(yaw(player)).toBeCloseTo(from + Math.PI / 2);
+    expect(capture).not.toHaveBeenCalled();
   });
 });

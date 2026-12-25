@@ -189,8 +189,9 @@ export const hyperfyScenePerceptionAction: Action = {
             return renderPage.capture(world, { kind: 'around' }, { signal });
           case 'LOOK_DIRECTION':
             await world.controls.rotateTo(choice.direction, 500, { signal });
-            world.controls.stopRotation();
+            // First: once this turn is cancelled, whatever turns the avatar now is not its to stop
             session.assertLive();
+            world.controls.stopRotation();
             return renderPage.capture(world, { kind: 'facing', direction: choice.direction }, { signal });
           case 'LOOK_AT_ENTITY': {
             const ent = world.entities.items.get(choice.entityId);

@@ -15,10 +15,10 @@ import type { TurnContext } from '../lib/turn-context';
  *     (lib/authorization.ts reportsPrivilegedAction): elizaOS core holds an action's replies until
  *     the action has returned, so the requester's right is checked again here, and one who lost it
  *     gets the action's neutral line instead. It is checked once more right before such a reply is
- *     played (after its synthesis) and right before its text fallback; one who lost the right by
- *     then gets the neutral line instead, by the same path, once, and the report's audio is
- *     discarded (on a voice turn; on a chat turn the report is already posted by then, and only
- *     its audio is discarded).
+ *     played (after its synthesis), before each frame of it, and right before its text fallback;
+ *     one who lost the right by then gets the neutral line instead, by the same path, once, and
+ *     what is left of the report's audio is discarded (on a voice turn; on a chat turn posting
+ *     the report was tried by then, and only its audio is discarded).
  *  3. Emote, when the reply names one (a voice reply with words shows TALK otherwise). A name that
  *     is no emote, or an emote that fails, never stops the reply.
  *  4. Words. A chat turn, an autonomous tick and a tip thanks are posted to chat and then spoken. A
@@ -28,7 +28,8 @@ import type { TurnContext } from '../lib/turn-context';
  *     was cancelled meanwhile posts nothing more. A shop link is posted and never read aloud; an
  *     autonomous tick does not post one at all.
  *  5. Memory: the reply (the neutral line, where step 2 replaced it). Not written for a turn that
- *     died before any of it went out, nor for a shop link an autonomous tick did not post (step
+ *     died before any of it went out (nor for one that died between a report cut in step 2 and its
+ *     neutral line: neither is remembered), nor for a shop link an autonomous tick did not post (step
  *     4): what was deliberately not said is not remembered as said. A reply whose words reached
  *     nobody while its turn was live because nothing could be posted or played is still
  *     remembered (the agent tried to say it; the log says so).
@@ -98,7 +99,7 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
     return false;
   };
   stillReportable('at delivery');
-  // Asked by the voice right before it plays a report: no answer changes `content` from there
+  // Asked by the voice before it plays a report and while it does: no answer changes `content` from there
   const admit = () => !report || report.refusal() === null;
 
   const text = typeof content.text === 'string' ? content.text : '';
@@ -127,15 +128,16 @@ export async function deliverReply(ctx: ReplyContext, content: Content): Promise
       const voiced = async (text: string, reporting: boolean): Promise<void> => {
         delivery.spoken = await (reporting ? session.voice.speak(text, { admit }) : session.voice.speak(text));
         if (delivery.spoken === 'all') return;
+        // First: a cancelled turn says nothing more, no neutral line either
+        const dead = deadReason(ctx);
+        if (dead) {
+          logger.info(`[Reply] Not posting the rest of a voice reply as text: ${dead}`);
+          return;
+        }
         if (reporting && !stillReportable('before its text fallback')) {
           if (delivery.spoken !== 'none') logger.warn('[Reply] Part of a privileged report had been played when its requester lost the right');
           const neutral = typeof content.text === 'string' ? content.text : '';
           if (neutral.trim()) await voiced(neutral, false);
-          return;
-        }
-        const dead = deadReason(ctx);
-        if (dead) {
-          logger.info(`[Reply] Not posting the rest of a voice reply as text: ${dead}`);
           return;
         }
         if (delivery.spoken === 'partial') logger.info('[Reply] Reply partly spoken, then posted as text');
