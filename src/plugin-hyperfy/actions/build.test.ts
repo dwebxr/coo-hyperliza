@@ -49,6 +49,8 @@ async function edit(
     translate = async (_guard: unknown, target: string): Promise<unknown> => RESULTS[target],
     importEntity = async (_guard: unknown, _url: string): Promise<unknown> => RESULTS.ok,
     request = REQUEST[language] as string,
+    /** What the planner is shown of the world and the chat around the request */
+    around = '',
   } = {}
 ) {
   const world = worldFromSnapshot(cooWorldSnapshot({ players: [{ id: 'builder-1', name: 'Bob', rank: 1 }] }), { controls: {} });
@@ -68,7 +70,7 @@ async function edit(
   runtime.composeState = async (...args: Parameters<typeof compose>) => {
     const state = await compose(...args);
     if (args.length === 1) composed(world);
-    return state;
+    return { ...state, values: { ...state.values, hyperfyStatus: around } };
   };
   const started = inChatTurn(world, () => run(runtime, recorded, 'HYPERFY_EDIT_ENTITY', { message }), 'builder-1');
   const said = () => recorded.callbacks.map((content) => content.text);
@@ -244,8 +246,8 @@ describe('what a scene edit may import', () => {
   const NAMED = 'https://cdn.example/named.glb';
   const OTHER = 'https://cdn.example/other.glb';
   const HINT = {
-    en: 'I can only import a URL written out in full (https://…) in the same message as the request.',
-    ja: 'インポートできるのは、依頼のメッセージ自体に https:// から書かれたURLだけです。',
+    en: 'I can only import a URL that is written out in full, from its https on, in the same message as the request.',
+    ja: 'インポートできるのは、依頼のメッセージ自体に https から省略せずに書かれたURLだけです。',
   };
   const importing = (target: string) => ({ operation: 'import', target, description: `Imported ${target}` });
   /** The real importEntity up to its guard; what gets past that is recorded and done */
@@ -274,8 +276,9 @@ describe('what a scene edit may import', () => {
     ["the planning prompt's own example", 'https://assets.hyperfy.io/sculpture.glb'],
   ])('does not import %s; the other operations are run', async (_what, url) => {
     const { taken, importEntity } = importer();
-    const context = await edit('en', { request: `Move the box and add ${NAMED}`, operations: [move('ok'), importing(url), importing(NAMED)], importEntity });
+    const context = await edit('en', { request: `Move the box and add ${NAMED}`, around: `Alice: look at ${OTHER}`, operations: [move('ok'), importing(url), importing(NAMED)], importEntity });
     const stored = await context.started;
+    expect((context.useModel.mock.calls[0] as unknown as [string, { prompt: string }])[1].prompt).toContain(`Alice: look at ${OTHER}`);
     expect(taken).toEqual([NAMED]);
     expect(context.manager.translate).toHaveBeenCalledTimes(1);
     expect(stored.actionResult.data).toMatchObject({ executed: 2, failed: 1 });
@@ -320,7 +323,7 @@ describe('what a scene edit may import', () => {
     expect(spent.posted()).toEqual([`${nothing} ${HINT[language]}`]);
     const stopped = await edit(language, { operations: [...operations, move('ok')], importEntity, translate: async () => { throw new SceneEditStopped('the reason'); } });
     await stopped.started;
-    expect(stopped.said()[0]).toMatch(new RegExp(`${HINT[language].replace(/[().]/g, '\\$&')}$`));
+    expect(stopped.said()[0]).toMatch(new RegExp(`${HINT[language].replace(/\./g, '\\.')}$`));
   });
 
   it('says so too when the planner itself left the import out for want of a URL, with the reason its prompt gives it', async () => {
@@ -329,6 +332,16 @@ describe('what a scene edit may import', () => {
     const [, params] = context.useModel.mock.calls[0] as unknown as [string, { prompt: string }];
     expect(params.prompt).toContain(`"reason": "${IMPORT_NOT_REQUESTED}"`);
     expect(context.said()).toEqual([`I couldn't make any of those changes. ${HINT.en}`]);
+  });
+
+  it('says nothing of imports when it is another operation that carries that reason', async () => {
+    const context = await edit('en', { operations: [{ success: false, operation: 'delete', target: 'box', reason: IMPORT_NOT_REQUESTED }] });
+    await context.started;
+    expect(context.said()).toEqual(["I couldn't make any of those changes."]);
+  });
+
+  it.each(LANGUAGES)('says it in words that can be spoken whole: no URL, which speech leaves out (%s)', (language) => {
+    expect(HINT[language]).not.toMatch(/:\/\//);
   });
 
   it('tells a requester who lost the right meanwhile the neutral line alone', async () => {

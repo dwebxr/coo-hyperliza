@@ -20,9 +20,10 @@ const STOPPED_JA = '編集の途中で止めました。';
 // All a requester who may no longer have the world edited is told at the end: nothing about the scene
 const NO_LONGER_EN = "I can't go any further with that request.";
 const NO_LONGER_JA = 'そのご依頼はこれ以上お手伝いできません。';
-// Added to whatever closes an edit that left an import out because the request does not name its URL
-const IMPORT_HINT_EN = 'I can only import a URL written out in full (https://…) in the same message as the request.';
-const IMPORT_HINT_JA = 'インポートできるのは、依頼のメッセージ自体に https:// から書かれたURLだけです。';
+// Added to whatever closes an edit that left an import out because the request does not name its URL.
+// Without a "https://", which speech would leave out as a link (managers/voice-playback.ts)
+const IMPORT_HINT_EN = 'I can only import a URL that is written out in full, from its https on, in the same message as the request.';
+const IMPORT_HINT_JA = 'インポートできるのは、依頼のメッセージ自体に https から省略せずに書かれたURLだけです。';
 
 interface OutcomeCounts {
   executed: number;
@@ -147,7 +148,7 @@ export async function reportSceneEdit({ outcomes, descriptions, stopped }: Scene
         resultData
       );
 
-  const importHint = outcomes.some((o) => o.reason === IMPORT_NOT_REQUESTED) ? ` ${japanese ? IMPORT_HINT_JA : IMPORT_HINT_EN}` : '';
+  const importHint = outcomes.some((o) => o.operation === 'import' && o.reason === IMPORT_NOT_REQUESTED) ? ` ${japanese ? IMPORT_HINT_JA : IMPORT_HINT_EN}` : '';
   const countsText = `${outcomeText(counts, japanese)}${importHint}`;
 
   if (stopped) {
@@ -228,7 +229,7 @@ export async function reportSceneEdit({ outcomes, descriptions, stopped }: Scene
   await finish({
     ...response,
     thought: readString(response, 'thought') || 'Finished with scene edits.',
-    // A summary with no text says what the counts say, never more
+    // A summary with no text says what the counts say, and no more of what was done
     text: `${readString(response, 'text') || outcomeText(counts, japanese)}${importHint}`,
     emote: readString(response, 'emote') || '',
   });

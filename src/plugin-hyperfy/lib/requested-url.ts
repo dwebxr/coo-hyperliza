@@ -11,15 +11,17 @@ export const IMPORT_NOT_REQUESTED = 'only a URL written in the request itself ca
 // ASCII (Japanese text and punctuation are written right next to a URL)
 const WORD = /[\x21-\x7e]+/g;
 const URL_START = /(?:https?|asset):\/\//i;
-// What may stand between a URL and the end of its word
-const CLOSING = /^[)\]}>"'`*.,!?;:]*$/;
+// What may stand between a URL and the end of its word: punctuation, and what formats text
+// (an opening bracket is one too: "a.glb(赤)" is cut after the bracket)
+const CLOSING = /^[()[\]{}<>"'`*_.,!?;:]*$/;
 
 /**
  * Whether `text` names `url`, character by character: `url` begins at the first http://, https:// or
- * asset:// of a word, and only closing punctuation comes after it there. So part of a longer URL,
- * or a URL inside the query of another, is not named; neither is one with other letter case, another
- * encoding or a scheme the text leaves out. A URL with characters that are not ASCII is never
- * named: it has to be written percent-encoded.
+ * asset:// of a word, and only brackets, quotes and punctuation come after it there. So part of a
+ * longer URL, or a URL inside the query of such a URL, is not named; neither is one with other
+ * letter case, another encoding or a scheme the text leaves out. Whether punctuation at the end of
+ * the word belongs to the URL cannot be told: it is named with and without it. A URL ends where
+ * text that is not ASCII begins, so one with such characters has to be written percent-encoded.
  */
 export function namesUrl(text: string, url: string): boolean {
   if (!url) return false;

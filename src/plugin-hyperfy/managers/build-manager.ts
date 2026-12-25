@@ -301,7 +301,7 @@ export class BuildManager {
       console.warn(`[BuildManager] importEntity: rejected url (only http://, https:// and asset:// are allowed): ${describeUrl(url)}`)
       return failed('only http(s):// and asset:// URLs can be imported')
     }
-    const ext = url.split('?')[0].split('.').pop()?.toLowerCase()
+    const ext = url.split(/[?#]/)[0].split('.').pop()?.toLowerCase()
     if (ext !== 'hyp' && ext !== 'glb' && ext !== 'vrm') return failed('only .hyp, .glb and .vrm files can be imported')
     // Left out: the origin, facing forward. Given but not what the server accepts: refused, as the
     // server would refuse the whole app
@@ -335,7 +335,7 @@ export class BuildManager {
       console.error(`[BuildManager] importEntity: fetch failed with ${resp.status} ${resp.statusText} for ${describeUrl(url)}`)
       return failed(`download failed (HTTP ${resp.status})`)
     }
-    const file = new File([new Uint8Array(resp.body)], url.split('?')[0].split('/').pop() ?? '', { type: resp.headers['content-type'] ?? '' })
+    const file = new File([new Uint8Array(resp.body)], url.split(/[?#]/)[0].split('/').pop() ?? '', { type: resp.headers['content-type'] ?? '' })
 
     const notThere = await this.walkTo(guard, position[0], position[2]);
     if (notThere) return notThere;

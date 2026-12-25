@@ -586,7 +586,6 @@ describe('a scene edit that loses its authorization while it runs', () => {
   it('logs, summarises and records an import target without its credentials or signed query', async () => {
     const target = 'https://user:secret-pw@cdn.example/a.glb?token=signed-secret#frag-secret';
     const ctx = liveEdit([{ success: true, operation: 'import', target, parameters: {}, description: 'Imported it' }], {}, `add ${target}`);
-    vi.spyOn(console, 'error').mockImplementation(() => {});
     const lines: string[] = [];
     for (const level of ['warn', 'error', 'info'] as const) vi.spyOn(logger, level).mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
     vi.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => void lines.push(args.map(String).join(' ')));
@@ -598,6 +597,7 @@ describe('a scene edit that loses its authorization while it runs', () => {
   });
 
   it.each([
+    ['an import the request names with its scheme in capitals', 'import', 'HTTPS://user:secret-pw@cdn.example/a.glb?token=signed-secret#frag-secret'],
     ['an import written with a leading space', 'import', ' https://cdn.example/a.glb?token=signed-secret'],
     ['an import written with leading whitespace and credentials', 'import', '\t\n https://user:secret-pw@cdn.example/a.glb?token=signed-secret#frag-secret'],
     ['an import written with backslashes', 'import', '\\\\cdn.example\\a.glb?token=signed-secret'],

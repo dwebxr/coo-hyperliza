@@ -15,6 +15,8 @@ describe('namesUrl: whether a message names a URL', () => {
     [`\`${A}\``, A],
     [`**${A}**`, A],
     [`[chair](${A})`, A],
+    [`_${A}_`, A],
+    [`${A}(赤)を置いて`, A],
     [`URL:${A}`, A],
     [`${A}?v=1&sig=a%2Fb please`, `${A}?v=1&sig=a%2Fb`],
     ['asset://3f2a.glb', 'asset://3f2a.glb'],
@@ -57,6 +59,14 @@ describe('namesUrl: whether a message names a URL', () => {
     ['nothing', A, ''],
   ])('not named: %s', (_what, text, url) => {
     expect(namesUrl(text, url)).toBe(false);
+  });
+
+  it('takes these characters alone as what may follow a URL in its word, and the URL with them as named too', () => {
+    const printable = Array.from({ length: 0x7e - 0x20 }, (_, i) => String.fromCharCode(0x21 + i));
+    expect(printable.filter((c) => namesUrl(`${A}${c}`, A)).sort()).toEqual([...`()[]{}<>"'\`*_.,!?;:`].sort());
+    expect(printable.every((c) => namesUrl(`${A}${c}`, `${A}${c}`))).toBe(true);
+    // Left out by the planner, or kept
+    expect([`${A}?mode=`, `${A}?mode=*`].map((url) => namesUrl(`<${A}?mode=*>`, url))).toEqual([true, true]);
   });
 
   it('takes a URL to end where text that is not ASCII begins, and looks for the first scheme it knows', () => {

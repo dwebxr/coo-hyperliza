@@ -400,6 +400,16 @@ describe('BuildManager reports what each operation did', () => {
 });
 
 describe('BuildManager downloads imports under the network policy', () => {
+  it('takes the kind and the name of a file from its path, before a query or a fragment', async () => {
+    const { guard, world, manager } = setup();
+    await download(world, glb);
+    const addModel = vi.spyOn(manager, 'addModel').mockResolvedValue({ outcome: 'applied' });
+    for (const url of ['https://cdn.test/thing.glb#red', 'https://cdn.test/thing.glb?v=1#a.b/c']) {
+      await expect(manager.importEntity(guard, url), url).resolves.toEqual({ outcome: 'applied' });
+    }
+    expect(addModel.mock.calls.map(([, file]) => file.name)).toEqual(['thing.glb', 'thing.glb']);
+  });
+
   it('asks its guard first: a URL the request does not name is not requested, and the avatar goes nowhere', async () => {
     const { guard, world, effects, manager, auth } = setup();
     const { cdn, internal } = await download(world, glb);
