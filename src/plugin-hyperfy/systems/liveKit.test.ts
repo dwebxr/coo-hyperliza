@@ -18,6 +18,14 @@ vi.mock('@livekit/rtc-node', () => {
       released.push('room left');
     });
     on = vi.fn();
+    get isConnected() {
+      return this.connected;
+    }
+    /** As the SDK when a connection is lost for good: the state first, then the event, once */
+    lose(reason: number) {
+      this.connected = false;
+      for (const [event, handler] of this.on.mock.calls) if (event === 'disconnected') handler(reason);
+    }
     localParticipant = {
       publishTrack: vi.fn(async () => {}),
       unpublishTrack: vi.fn(async (sid: string) => void released.push(`unpublished ${sid}`)),
@@ -60,6 +68,7 @@ vi.mock('@livekit/rtc-node', () => {
     TrackSource: { SOURCE_MICROPHONE: 1 },
     RoomEvent: { ParticipantConnected: 'participantConnected', Disconnected: 'disconnected', TrackPublished: 'trackPublished', TrackSubscribed: 'trackSubscribed' },
     TrackKind: { KIND_AUDIO: 1, KIND_VIDEO: 2 },
+    DisconnectReason: { 1: 'CLIENT_INITIATED', 3: 'SERVER_SHUTDOWN' },
     // The frames of a remote track: whatever the test's track yields
     AudioStream: class {
       constructor(readonly track: { frames(): AsyncIterator<unknown> }) {}
@@ -361,7 +370,7 @@ describe('AgentLiveKit playback outcome', () => {
     type Playing = Awaited<ReturnType<typeof playing>>;
     const ways: [string, (p: Playing) => void, string][] = [
       ['its signal fires', (p) => p.stop.abort(), 'stopped'],
-      ['the voice room goes away', (p) => void ((p.livekit as any).room = null), 'the voice room went away'],
+      ['the voice room is lost', () => rooms[0].lose(3), 'the voice room went away'],
       ['it is no longer admitted', (p) => void (p.state.admitted = false), 'no longer admitted'],
     ];
 
@@ -387,29 +396,115 @@ describe('AgentLiveKit playback outcome', () => {
     });
   });
 
+  /** A voice turn delivering `content` over the real VoiceManager and this AgentLiveKit; posts and memories recorded */
+  async function deliverOver(livekit: AgentLiveKit, content: any) {
+    const { sessionFor } = await import('../test-support/session');
+    const { deliverReply } = await import('../session/deliver-reply');
+    const { currentTurn } = await import('../lib/turn-context');
+    const world = { livekit, entities: { player: { setSpeaking: vi.fn() } } };
+    const session = sessionFor(world);
+    const posted: string[] = [];
+    const stored: string[] = [];
+    const delivery = await session.runTurn({ origin: 'voice', requesterId: 'p1' }, () =>
+      deliverReply(
+        {
+          turn: currentTurn()!,
+          session: { ended: false, emotes: { playEmote: () => {} }, messages: { sendMessage: async (text: string) => (posted.push(text), true) }, voice: session.voice },
+          runtime: { agentId: '00000000-0000-0000-0000-0000000000aa' as any, createMemory: async (memory: any) => (stored.push(memory.content.text), 'id' as any) },
+          roomId: '00000000-0000-0000-0000-0000000000bb' as any,
+        },
+        content
+      )
+    );
+    return { delivery, posted, stored };
+  }
+
+  describe('a voice room that is lost', () => {
+    const lines = (level: 'log' | 'warn') => vi.mocked(console[level]).mock.calls.map((call) => call.join(' '));
+
+    it('is let go: the voice track is closed with its source (not unpublished from a room that is gone), and it is said once with the reason', async () => {
+      const livekit = await joined();
+      await livekit.publishAudioStream(mp3());
+      rooms[0].lose(3);
+      await vi.waitFor(() => expect(released).toContain('source closed'));
+      expect(released.filter((step) => step !== 'room left')).toEqual(['closed TR_1', 'source closed']);
+      expect(lines('warn').filter((line) => line.includes('voice room'))).toEqual(['[LiveKit] The connection to the voice room was lost (SERVER_SHUTDOWN): replies go out as text']);
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'not connected to a voice room' });
+    });
+
+    it('is noticed also when it was lost before its events were followed', async () => {
+      rooms.length = 0;
+      vi.spyOn(console, 'log').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const livekit = new AgentLiveKit(worldOnLk());
+      const joining = livekit.deserialize(opts);
+      await vi.waitFor(() => expect(rooms).toHaveLength(1));
+      rooms[0].resolveConnect();
+      rooms[0].lose(3);
+      await joining;
+      expect(lines('warn').filter((line) => line.includes('voice room'))).toHaveLength(1);
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', reason: 'not connected to a voice room' });
+    });
+
+    it('leaves the room that came after it alone, which plays; leaving a room oneself says nothing of a loss', async () => {
+      const livekit = await joined();
+      await livekit.publishAudioStream(mp3());
+      const again = livekit.deserialize(opts);
+      await vi.waitFor(() => expect(rooms).toHaveLength(2));
+      rooms[1].resolveConnect();
+      await again;
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'all' });
+      // Late, from the first room
+      rooms[0].lose(3);
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'all' });
+      // The SDK says it for a disconnect() of one's own as well
+      rooms[1].disconnect.mockImplementation(async () => rooms[1].lose(1));
+      await livekit.disconnectRoom();
+      expect(rooms[1].disconnect).toHaveBeenCalledTimes(1);
+      expect(lines('warn')).toEqual([]);
+    });
+
+    it('can be followed by another join, which plays', async () => {
+      const livekit = await joined();
+      await livekit.publishAudioStream(mp3());
+      rooms[0].lose(3);
+      const again = livekit.deserialize(opts);
+      await vi.waitFor(() => expect(rooms).toHaveLength(2));
+      rooms[1].resolveConnect();
+      await again;
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'all' });
+      expect(rooms[1].localParticipant.publishTrack).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the voice track that was being published when it was lost', async () => {
+      const livekit = await joined();
+      rooms[0].localParticipant.publishTrack.mockImplementation(async () => {
+        rooms[0].lose(3);
+        throw new Error('aborted');
+      });
+      await expect(livekit.publishAudioStream(mp3())).resolves.toEqual({ played: 'none', error: 'aborted' });
+      expect(released.filter((step) => step !== 'room left')).toEqual(['closed TR_1', 'source closed']);
+    });
+
+    it('while a reply is spoken: the reply is posted as text, and so is the next one', async () => {
+      const livekit = await joined();
+      const utils = await import('../utils');
+      vi.spyOn(utils, 'generateSpeech').mockResolvedValue(mp3(3));
+      const publish = rooms[0].localParticipant.publishTrack;
+      publish.mockImplementation(async (track: any) => {
+        // After the lead-in silence and one frame
+        track.source.captureFrame.mockImplementation(async () => {
+          if (track.source.captureFrame.mock.calls.length === 2) rooms[0].lose(3);
+        });
+      });
+      const first = await deliverOver(livekit, { text: 'Hello there!' });
+      expect(first).toMatchObject({ delivery: { spoken: 'partial', posted: true }, posted: ['Hello there!'] });
+      const second = await deliverOver(livekit, { text: 'Still here.' });
+      expect(second).toMatchObject({ delivery: { spoken: 'none', posted: true }, posted: ['Still here.'] });
+    });
+  });
+
   describe('a privileged report through the real delivery and voice', () => {
-    /** A voice turn delivering `content` over the real VoiceManager and this AgentLiveKit; posts and memories recorded */
-    async function deliverOver(livekit: AgentLiveKit, content: any) {
-      const { sessionFor } = await import('../test-support/session');
-      const { deliverReply } = await import('../session/deliver-reply');
-      const { currentTurn } = await import('../lib/turn-context');
-      const world = { livekit, entities: { player: { setSpeaking: vi.fn() } } };
-      const session = sessionFor(world);
-      const posted: string[] = [];
-      const stored: string[] = [];
-      const delivery = await session.runTurn({ origin: 'voice', requesterId: 'p1' }, () =>
-        deliverReply(
-          {
-            turn: currentTurn()!,
-            session: { ended: false, emotes: { playEmote: () => {} }, messages: { sendMessage: async (text: string) => (posted.push(text), true) }, voice: session.voice },
-            runtime: { agentId: '00000000-0000-0000-0000-0000000000aa' as any, createMemory: async (memory: any) => (stored.push(memory.content.text), 'id' as any) },
-            roomId: '00000000-0000-0000-0000-0000000000bb' as any,
-          },
-          content
-        )
-      );
-      return { delivery, posted, stored };
-    }
     const REPORT = 'I moved the box up!';
     const NEUTRAL = 'I cannot go any further with that request.';
 

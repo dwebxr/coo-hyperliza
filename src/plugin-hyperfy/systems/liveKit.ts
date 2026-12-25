@@ -1,6 +1,7 @@
 import {
   AudioFrame,
   AudioSource,
+  DisconnectReason,
   LocalAudioTrack,
   Room,
   TrackPublishOptions,
@@ -126,6 +127,20 @@ export class AgentLiveKit extends System {
     }
     console.log('[LiveKit] Connected to room');
     this.setupRoomEvents(room);
+    // Lost before its events were followed
+    if (!room.isConnected) await this.lost(room);
+  }
+
+  /**
+   * The connection to `room` is gone for good (the SDK has given up reconnecting by itself, or the
+   * voice server ended it). When it is the current room, it is let go: a playback in progress stops
+   * there, and until another join nothing is played, so replies go out as text. Never rejects.
+   */
+  private async lost(room: Room, reason?: DisconnectReason): Promise<void> {
+    // One that was left or replaced: its end is no loss
+    if (this.room !== room) return;
+    console.warn(`[LiveKit] The connection to the voice room was lost (${DisconnectReason[reason ?? -1] ?? 'no reason given'}): replies go out as text`);
+    await this.leaveRoom();
   }
 
   /**
@@ -145,11 +160,11 @@ export class AgentLiveKit extends System {
     // The track and source belong to the old room's publication.
     this.audioSource = null;
     this.localTrack = null;
-    // The agent's own voice track: unpublished from the room it is in, then closed with its
-    // source. These are native objects; dropping the references does not free them.
+    // The agent's own voice track: unpublished from the room it is in (unless the connection to it
+    // is gone, and the publication with it), then closed with its source. These are native objects; dropping the references does not free them.
     if (track) {
       const sid = track.sid;
-      if (room && sid) await released('unpublishing the voice track', () => room.localParticipant?.unpublishTrack(sid));
+      if (room?.isConnected && sid) await released('unpublishing the voice track', () => room.localParticipant?.unpublishTrack(sid));
       // Closes its audio source with it
       await released('closing the voice track', () => track.close());
     } else if (source) {
@@ -182,8 +197,9 @@ export class AgentLiveKit extends System {
       console.log(`[LiveKit] Participant connected: ${p.identity}`);
     });
 
-    room.on(RoomEvent.Disconnected, () => {
+    room.on(RoomEvent.Disconnected, (reason) => {
       console.log('[LiveKit] Disconnected from room');
+      void this.lost(room, reason);
     });
 
     room.on(RoomEvent.TrackPublished, (publication, participant) => {
@@ -283,7 +299,13 @@ export class AgentLiveKit extends System {
       options.source = TrackSource.SOURCE_MICROPHONE;
       console.log('[LiveKit] Publishing track to room...');
       if (!room.localParticipant) return { played: 'none', reason: 'the voice room has no local participant' };
-      await room.localParticipant.publishTrack(localTrack, options);
+      try {
+        await room.localParticipant.publishTrack(localTrack, options);
+      } catch (error) {
+        // Nobody keeps it
+        await localTrack.close().catch(() => { });
+        throw error;
+      }
       if (this.room !== room) {
         // Nobody keeps it: closed here (the room it was published to is being left)
         await localTrack.close().catch(() => { });
