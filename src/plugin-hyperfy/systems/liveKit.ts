@@ -1,6 +1,7 @@
 import {
   AudioFrame,
   AudioSource,
+  DisconnectReason,
   LocalAudioTrack,
   Room,
   TrackPublishOptions,
@@ -73,6 +74,8 @@ export class AgentLiveKit extends System {
   private localTrack: LocalAudioTrack | null = null;
   /** Bumped by every join and every teardown: a join that is no longer the latest stops */
   private joinId = 0;
+  /** Fires once the current room is left or lost; a new one for each room */
+  private left = new AbortController();
 
   constructor(world: any) {
     super(world);
@@ -107,6 +110,7 @@ export class AgentLiveKit extends System {
     console.log('[LiveKit] Connecting to:', describeUrl(wsUrl));
     const room = new Room();
     this.room = room;
+    this.left = new AbortController();
     try {
       await room.connect(wsUrl, token, {
         autoSubscribe: true,
@@ -126,6 +130,22 @@ export class AgentLiveKit extends System {
     }
     console.log('[LiveKit] Connected to room');
     this.setupRoomEvents(room);
+    // Lost before its events were followed
+    if (!room.isConnected) await this.lost(room);
+  }
+
+  /**
+   * The connection to `room` is gone for good (the SDK has given up reconnecting by itself, or the
+   * voice server ended it). When it is the current room, it is let go: a playback in progress stops
+   * there, and until another join nothing is played, so replies go out as text. Never rejects.
+   */
+  private async lost(room: Room, reason?: DisconnectReason): Promise<void> {
+    // One that was left or replaced: its end is no loss
+    if (this.room !== room) return;
+    console.warn(`[LiveKit] The connection to the voice room was lost (${DisconnectReason[reason ?? -1] ?? 'no reason given'}): replies go out as text`);
+    // The SDK holds on to a room it lost: not to this system and its world with it
+    room.removeAllListeners();
+    await this.leaveRoom();
   }
 
   /**
@@ -142,14 +162,15 @@ export class AgentLiveKit extends System {
     const track = this.localTrack;
     const source = this.audioSource;
     this.room = null;
+    this.left.abort();
     // The track and source belong to the old room's publication.
     this.audioSource = null;
     this.localTrack = null;
-    // The agent's own voice track: unpublished from the room it is in, then closed with its
-    // source. These are native objects; dropping the references does not free them.
+    // The agent's own voice track: unpublished from the room it is in (unless the connection to it
+    // is gone, and the publication with it), then closed with its source. These are native objects; dropping the references does not free them.
     if (track) {
       const sid = track.sid;
-      if (room && sid) await released('unpublishing the voice track', () => room.localParticipant?.unpublishTrack(sid));
+      if (room?.isConnected && sid) await released('unpublishing the voice track', () => room.localParticipant?.unpublishTrack(sid));
       // Closes its audio source with it
       await released('closing the voice track', () => track.close());
     } else if (source) {
@@ -182,8 +203,9 @@ export class AgentLiveKit extends System {
       console.log(`[LiveKit] Participant connected: ${p.identity}`);
     });
 
-    room.on(RoomEvent.Disconnected, () => {
+    room.on(RoomEvent.Disconnected, (reason) => {
       console.log('[LiveKit] Disconnected from room');
+      void this.lost(room, reason);
     });
 
     room.on(RoomEvent.TrackPublished, (publication, participant) => {
@@ -273,6 +295,10 @@ export class AgentLiveKit extends System {
     const room = this.room;
     if (!room) return { played: 'none', reason: 'the voice room went away' };
     if (signal?.aborted) return { played: 'none', reason: 'stopped' };
+    // Still being joined, or its connection is gone and the room is about to say so
+    if (!room.isConnected || !room.localParticipant) return { played: 'none', reason: 'the voice room is not connected' };
+
+    const left = this.left.signal;
 
     if (!this.audioSource) {
       console.log('[LiveKit] Creating audio source and track...');
@@ -282,8 +308,13 @@ export class AgentLiveKit extends System {
       const options = new TrackPublishOptions();
       options.source = TrackSource.SOURCE_MICROPHONE;
       console.log('[LiveKit] Publishing track to room...');
-      if (!room.localParticipant) return { played: 'none', reason: 'the voice room has no local participant' };
-      await room.localParticipant.publishTrack(localTrack, options);
+      try {
+        await room.localParticipant.publishTrack(localTrack, options);
+      } catch (error) {
+        // Nobody keeps it
+        await localTrack.close().catch(() => { });
+        throw error;
+      }
       if (this.room !== room) {
         // Nobody keeps it: closed here (the room it was published to is being left)
         await localTrack.close().catch(() => { });
@@ -295,13 +326,26 @@ export class AgentLiveKit extends System {
     }
     const audioSource = this.audioSource;
 
-    const silence = new Int16Array(samplesPerFrame);
-    await audioSource.captureFrame(new AudioFrame(silence, sampleRate, numChannels, silence.length));
+    // A frame handed over when the room goes away may never be answered: not waited for any longer.
+    // The listener is taken off after each frame, as the room lives on for any number of them.
+    const take = async (samples: Int16Array) => {
+      let stopWaiting!: () => void;
+      const gone = new Promise<void>((resolve) => (stopWaiting = resolve));
+      left.addEventListener('abort', stopWaiting, { once: true });
+      try {
+        await Promise.race([audioSource.captureFrame(new AudioFrame(samples, sampleRate, numChannels, samples.length)), gone]);
+      } finally {
+        left.removeEventListener('abort', stopWaiting);
+      }
+    };
+    await take(new Int16Array(samplesPerFrame));
     console.log('[LiveKit] Streaming audio frames...');
     const totalFrames = Math.ceil(int16.length / samplesPerFrame);
     const startTime = Date.now();
     let sent = 0;
-    const ended = () => (signal?.aborted ? 'stopped' : this.room !== room ? 'the voice room went away' : '');
+    // The connection can be gone a moment before the room says so
+    const roomGone = () => this.room !== room || !room.isConnected;
+    const ended = () => (signal?.aborted ? 'stopped' : roomGone() ? 'the voice room went away' : '');
     let stoppedWhy = '';
 
     for (let i = 0; i < int16.length; i += samplesPerFrame) {
@@ -320,9 +364,12 @@ export class AgentLiveKit extends System {
         break;
       }
 
-      const slice = int16.slice(i, i + samplesPerFrame);
-      const frame = new AudioFrame(slice, sampleRate, numChannels, slice.length);
-      await audioSource.captureFrame(frame);
+      await take(int16.slice(i, i + samplesPerFrame));
+      // The room went away with this frame (as the last one, it would pass for all of the audio)
+      if (roomGone()) {
+        stoppedWhy = ended();
+        break;
+      }
       sent++;
       progress.frames++;
     }

@@ -5,7 +5,7 @@ Start with the agent's log: most of these have a line of their own there.
 ## Voice Not Playing
 - Check if ffmpeg is installed: `which ffmpeg`
 - Verify ElevenLabs API key is correct
-- Check LiveKit connection logs
+- Check LiveKit connection logs. `[LiveKit] The connection to the voice room was lost (…)` means that Coo answers in chat and hears nobody until it joins the world again; restart it to get the voice back sooner
 
 ## Agent Receives Chat but Does Not Answer ("come here" Still Works)
 - The log says `[Bootstrap] Turn handling failed: the model API answered 401 (authentication_error): the API key was not accepted (expired, revoked or wrong): ANTHROPIC_API_KEY`: put a valid Claude API key in `ANTHROPIC_API_KEY` and restart. If the key in `.env` is valid, check whether the shell the agent is started from exports another `ANTHROPIC_API_KEY`.
