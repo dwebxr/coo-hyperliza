@@ -429,9 +429,10 @@ describe('AgentLoader', () => {
     expect(await loads[6]).toBe('[AgentLoader] More than 3 loads are waiting');
     expect(loader.has('script', 'asset://s6.js')).toBe(false);
 
-    while (pending.length || open) {
-      pending.shift()?.();
-      await new Promise((resolve) => setTimeout(resolve, 5));
+    // Each of the five is answered when its request has come in, however long that takes
+    for (let answered = 0; answered < 5; answered++) {
+      await expect.poll(() => pending.length, { timeout: 20_000 }).toBeGreaterThan(0);
+      pending.shift()!();
     }
     expect(await Promise.all(loads.slice(0, 5))).toEqual(['loaded', 'loaded', 'loaded', 'loaded', 'loaded']);
     expect(most).toBe(2);
