@@ -2,7 +2,7 @@ import { getEventListeners } from 'node:events';
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const rooms: any[] = [];
 // The native voice tracks made (LocalAudioTrack.createAudioTrack), and what was done to each, in order
@@ -70,7 +70,10 @@ vi.mock('@livekit/rtc-node', () => {
     TrackSource: { SOURCE_MICROPHONE: 1 },
     RoomEvent: { ParticipantConnected: 'participantConnected', Disconnected: 'disconnected', TrackPublished: 'trackPublished', TrackSubscribed: 'trackSubscribed' },
     TrackKind: { KIND_AUDIO: 1, KIND_VIDEO: 2 },
-    DisconnectReason: { 1: 'CLIENT_INITIATED', 3: 'SERVER_SHUTDOWN' },
+    // As the SDK's: numbers by name and names by number
+    DisconnectReason: Object.fromEntries(
+      ['UNKNOWN_REASON', 'CLIENT_INITIATED', 'DUPLICATE_IDENTITY', 'SERVER_SHUTDOWN', 'PARTICIPANT_REMOVED', 'ROOM_DELETED', 'STATE_MISMATCH', 'JOIN_FAILURE', 'MIGRATION', 'SIGNAL_CLOSE', 'ROOM_CLOSED', 'USER_UNAVAILABLE', 'USER_REJECTED', 'SIP_TRUNK_FAILURE', 'CONNECTION_TIMEOUT', 'MEDIA_FAILURE', 'AGENT_ERROR'].flatMap((name, number) => [[name, number], [number, name]])
+    ),
     // The frames of a remote track: whatever the test's track yields
     AudioStream: class {
       constructor(readonly track: { frames(): AsyncIterator<unknown> }) {}
@@ -81,11 +84,23 @@ vi.mock('@livekit/rtc-node', () => {
   };
 });
 
-import { AgentLiveKit } from './liveKit';
-import { NetPolicy, installWorldNet } from '../lib/net-policy';
+import { AgentLiveKit as RealAgentLiveKit } from './liveKit';
+import { NetPolicy, SafeFetchError, installWorldNet } from '../lib/net-policy';
 import { PUBLIC_ADDRESS } from '../test-support/net';
 import { trackWorldVoice } from '../lib/world-voice';
 import { cooWorldSnapshot } from '../test-support/world-packets';
+
+/** The real one, remembered: what it still plans to join must not run into the next test */
+const agents: RealAgentLiveKit[] = [];
+class AgentLiveKit extends RealAgentLiveKit {
+  constructor(world: any) {
+    super(world);
+    agents.push(this);
+  }
+}
+afterEach(() => {
+  for (const agent of agents.splice(0)) (agent as any).forgetVoice();
+});
 
 const opts = { wsUrl: 'wss://lk.test', token: 't' };
 /** A world whose own host is lk.test (WS_URL wss://lk.test/ws) */
@@ -169,7 +184,7 @@ describe('AgentLiveKit joins that come to nothing', () => {
     await expect(livekit.publishAudioStream(Buffer.from([0xff, 0xfb, 0x90, 0x00, 0, 0]))).resolves.toEqual({ played: 'none', reason: 'not connected to a voice room' });
   });
 
-  const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjb28iLCJleHAiOjF9.dGhlLXNpZ25hdHVyZS1vZi10aGUtdG9rZW4';
+  const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjb28iLCJleHAiOjk5OTk5OTk5OTl9.dGhlLXNpZ25hdHVyZS1vZi10aGUtdG9rZW4';
   const [HEADER, CLAIMS, SIGNATURE] = JWT.split('.');
   it.each<[string, unknown, string]>([
     ['an ordinary reason', new Error('engine: signal failure: client error: 401 Unauthorized'), 'engine: signal failure: client error: 401 Unauthorized'],
@@ -209,6 +224,293 @@ describe('AgentLiveKit joins that come to nothing', () => {
     await expect(new AgentLiveKit(world).deserialize(opts)).resolves.toBeUndefined();
     expect(error.mock.calls.map((call) => call.join(' '))).toEqual(['[LiveKit] Voice chat off: joining the voice room failed: lookup failed']);
     expect(rooms).toHaveLength(0);
+  });
+});
+
+describe('AgentLiveKit joining the voice room again', () => {
+  const START = 1_800_000_000_000;
+  const jwt = (secondsFromStart: number, name = 'coo') => ['{"alg":"HS256"}', JSON.stringify({ sub: name, exp: START / 1000 + secondsFromStart }), 'the-signature-of-the-token'].map((part) => Buffer.from(part).toString('base64url')).join('.');
+  const DAY = 86_400;
+  /** The waits without their jitter, in seconds: the first seven, and every one after them */
+  const WAITS = [5, 10, 20, 40, 80, 160, 300];
+  const lines = (level: 'log' | 'warn' | 'error', about: RegExp) => vi.mocked(console[level]).mock.calls.map((call) => call.join(' ')).filter((line) => about.test(line));
+  const givenUp = () => lines('warn', /not joined again/);
+  const seconds = (count: number) => vi.advanceTimersByTimeAsync(count * 1000);
+
+  beforeEach(() => {
+    rooms.length = 0;
+    vi.useFakeTimers({ now: START });
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    for (const level of ['log', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {});
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  /** The last room made is joined (or not) */
+  async function answer(how: 'joined' | Error = 'joined') {
+    const room = rooms.at(-1);
+    if (how === 'joined') room.resolveConnect();
+    else room.rejectConnect(how);
+    await seconds(0);
+    return room;
+  }
+  async function start({ token = jwt(DAY), world = worldOnLk() as object, how = 'joined' as 'joined' | Error } = {}) {
+    const livekit = new AgentLiveKit(world);
+    void livekit.deserialize({ ...opts, token });
+    await seconds(0);
+    expect(rooms).toHaveLength(1);
+    await answer(how);
+    return livekit;
+  }
+  /** Nothing happens for just under `wait` seconds, then a room is made */
+  async function joinsAfter(wait: number) {
+    const before = rooms.length;
+    await seconds(wait - 0.001);
+    expect(rooms).toHaveLength(before);
+    await seconds(0.001);
+    expect(rooms).toHaveLength(before + 1);
+  }
+  /** No room is made any more, and nothing is left waiting */
+  async function joinsNoMore() {
+    const before = rooms.length;
+    expect(vi.getTimerCount()).toBe(0);
+    await seconds(3600);
+    expect(rooms).toHaveLength(before);
+  }
+
+  it('joins the same room with the same token about 5 seconds after it was lost, hears and speaks there; a second loss is the same', async () => {
+    const livekit = await start();
+    const heard: string[] = [];
+    (livekit as any).on('audio', ({ participant }: any) => heard.push(participant));
+    vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValue(new Int16Array(4800));
+    for (let loss = 1; loss <= 2; loss++) {
+      rooms.at(-1).lose(3);
+      await seconds(0);
+      await expect(livekit.publishAudioStream(Buffer.from('audio'))).resolves.toMatchObject({ played: 'none' });
+      await joinsAfter(WAITS[loss - 1]);
+      const room = await answer();
+      expect(room.connectedTo.slice(0, 2)).toEqual(['wss://lk.test', jwt(DAY)]);
+      await expect(livekit.publishAudioStream(Buffer.from('audio'))).resolves.toEqual({ played: 'all' });
+      const subscribed = room.on.mock.calls.find(([event]: [string]) => event === 'trackSubscribed')[1];
+      await subscribed({ kind: 1, sid: 'TR', async *frames() { yield { data: new Int16Array(4) }; } }, {}, { identity: `p${loss}` });
+    }
+    expect(heard).toEqual(['p1', 'p2']);
+    expect(lines('log', /Joining the voice room again/)).toEqual(['[LiveKit] Joining the voice room again in 5 s (try 1 of 20)', '[LiveKit] Joining the voice room again in 10 s (try 2 of 20)']);
+  });
+
+  it('tries a first join that failed again, at longer waits up to 5 minutes, 20 times in all; says once that it gave up', async () => {
+    const failed = new Error('no signal connection');
+    await start({ how: failed });
+    for (let n = 0; n < 20; n++) {
+      expect(givenUp()).toEqual([]);
+      await joinsAfter(WAITS[Math.min(n, 6)]);
+      await answer(failed);
+    }
+    await joinsNoMore();
+    expect(givenUp()).toEqual(['[LiveKit] The voice room is not joined again (20 tries were made): the voice is back with the next connection to the world']);
+  });
+
+  it('starts over with the waits after a room that held for a minute, not after one that held less; the 20 tries are not given back', async () => {
+    await start();
+    await seconds(59.9);
+    rooms[0].lose(9);
+    await joinsAfter(5);
+    await answer();
+    await seconds(59.9);
+    rooms[1].lose(9);
+    await joinsAfter(10);
+    for (let n = 3; n <= 20; n++) {
+      await answer();
+      await seconds(60);
+      rooms.at(-1).lose(9);
+      await joinsAfter(5);
+    }
+    await answer();
+    await seconds(60);
+    rooms.at(-1).lose(9);
+    await joinsNoMore();
+    expect(givenUp()).toHaveLength(1);
+  });
+
+  it('tries again also when the room is lost before its events were followed, on a first and a later join', async () => {
+    const livekit = new AgentLiveKit(worldOnLk());
+    void livekit.deserialize({ ...opts, token: jwt(DAY) });
+    await seconds(0);
+    for (const wait of [5, 10, 20]) {
+      rooms.at(-1).resolveConnect();
+      rooms.at(-1).lose(3);
+      await seconds(0);
+      await joinsAfter(wait);
+    }
+    await answer();
+    expect((livekit as any).room).toBe(rooms.at(-1));
+  });
+
+  it.each([...Array(17).keys(), 99, undefined])('after a loss for reason %s', async (reason) => {
+    await start();
+    rooms[0].lose(reason as number);
+    await seconds(0);
+    if (reason === 4 || reason === 5) {
+      await joinsNoMore();
+      expect(givenUp()).toEqual([expect.stringContaining(reason === 4 ? 'the agent was removed from it' : 'it was deleted')]);
+    } else {
+      // Taken over by a connection of the same name: only after the longest wait
+      await joinsAfter(reason === 2 ? 300 : 5);
+      expect(givenUp()).toEqual([]);
+    }
+  });
+
+  describe('the token', () => {
+    it('is the newest one the voice server handed out', async () => {
+      await start({ token: jwt(60) });
+      await seconds(3600);
+      rooms[0].token = jwt(3600 + 600, 'fresh');
+      rooms[0].lose(3);
+      await joinsAfter(5);
+      expect(rooms[1].connectedTo[1]).toBe(jwt(3600 + 600, 'fresh'));
+    });
+
+    it('is not used once it has run out, give or take a minute for the clocks: says so and gives up', async () => {
+      const failed = new Error('x');
+      // Tries at 5, 15 and 35 s; the one at 75 s would be too late
+      await start({ token: jwt(14), how: failed });
+      for (const wait of [5, 10, 20]) {
+        await joinsAfter(wait);
+        await answer(failed);
+      }
+      await joinsNoMore();
+      expect(givenUp()).toEqual([expect.stringContaining('the token for it runs out')]);
+    });
+
+    it.each(['', 'opaque-token-that-says-nothing'])('that does not say when it runs out (%j) is used', async (token) => {
+      await start({ token });
+      rooms[0].token = undefined;
+      rooms[0].lose(3);
+      await joinsAfter(5);
+      expect(rooms[1].connectedTo[1]).toBe(token);
+    });
+
+    it('is in no line of the log, whatever the voice server answers', async () => {
+      const token = jwt(DAY);
+      const echo = new Error(`401 Unauthorized - invalid token: ${token}`);
+      await start({ token, how: echo });
+      await joinsAfter(5);
+      await answer(echo);
+      const all = JSON.stringify((['log', 'warn', 'error'] as const).map((level) => vi.mocked(console[level]).mock.calls));
+      expect(all).toContain('invalid token: <long word>');
+      for (const part of token.split('.')) expect(all).not.toContain(part);
+    });
+  });
+
+  describe('the voice server the world names', () => {
+    const worldThat = (check: () => Promise<string | null>) => {
+      const world = {};
+      installWorldNet(world, { voiceUrlProblem: check } as never);
+      return world;
+    };
+
+    it('is judged each time, and a refusal ends the tries', async () => {
+      const answers = [null, null, 'lk.test resolves to 10.0.0.9, which is a private address'];
+      await start({ world: worldThat(async () => answers.shift()!), how: new Error('x') });
+      await joinsAfter(5);
+      await answer(new Error('x'));
+      await seconds(10);
+      expect(rooms).toHaveLength(2);
+      expect(lines('warn', /is refused/)).toHaveLength(1);
+      await joinsNoMore();
+    });
+
+    it('is tried again when its name could not be resolved', async () => {
+      let down = true;
+      const livekit = new AgentLiveKit(worldThat(async () => {
+        if (down) throw new SafeFetchError('network', 'could not resolve lk.test (EAI_AGAIN)');
+        return null;
+      }));
+      await livekit.deserialize({ ...opts, token: jwt(DAY) });
+      expect(rooms).toHaveLength(0);
+      expect(lines('error', /look up/)).toEqual(['[LiveKit] Failed to look up the voice server wss://lk.test/: could not resolve lk.test (EAI_AGAIN)']);
+      down = false;
+      await joinsAfter(5);
+    });
+
+    it('is not tried again after a fault of our own', async () => {
+      await new AgentLiveKit(worldThat(async () => { throw new Error('a bug'); })).deserialize({ ...opts, token: jwt(DAY) });
+      expect(lines('error', /Voice chat off/)).toEqual(['[LiveKit] Voice chat off: joining the voice room failed: a bug']);
+      await joinsNoMore();
+    });
+  });
+
+  describe('ends', () => {
+    const ends: Array<[string, (livekit: AgentLiveKit) => unknown]> = [
+      ['the agent leaves the world', (livekit) => livekit.disconnectRoom()],
+      ['the world is destroyed', (livekit) => livekit.destroy()],
+      ['the world names no voice room any more', (livekit) => livekit.deserialize(undefined as never)],
+    ];
+
+    it.each(ends)('during the wait when %s', async (_what, end) => {
+      const livekit = await start();
+      rooms[0].lose(3);
+      await end(livekit);
+      await joinsNoMore();
+    });
+
+    it.each(ends)('during a try when %s, whether the join then succeeds or fails: nothing is kept or said', async (_what, end) => {
+      for (const how of ['joined', new Error('x')] as const) {
+        rooms.length = 0;
+        const livekit = await start();
+        rooms[0].lose(3);
+        await joinsAfter(5);
+        await end(livekit);
+        vi.mocked(console.error).mockClear();
+        await answer(how);
+        expect(rooms[1].connected).toBe(false);
+        expect((livekit as any).room).toBeNull();
+        expect(console.error).not.toHaveBeenCalled();
+        expect(givenUp()).toEqual([]);
+        await joinsNoMore();
+      }
+    });
+
+    it('while the room is joined when the world names no voice room any more: the room is left', async () => {
+      const livekit = await start();
+      await livekit.deserialize(undefined as never);
+      expect(rooms[0].connected).toBe(false);
+      await joinsNoMore();
+    });
+
+    it('for the old room when the world names a new one, during the wait and during a try; the new one has its own 20 tries', async () => {
+      const livekit = await start();
+      rooms[0].lose(3);
+      await seconds(0);
+      for (const n of [1, 2]) {
+        void livekit.deserialize({ wsUrl: 'wss://lk.test/new', token: jwt(DAY, `new${n}`) });
+        await seconds(0);
+        expect(rooms.at(-1).connectedTo.slice(0, 2)).toEqual(['wss://lk.test/new', jwt(DAY, `new${n}`)]);
+        if (n === 2) break;
+        await answer(new Error('x'));
+        await joinsAfter(5);
+      }
+      const [old, current] = rooms.slice(-2);
+      old.resolveConnect();
+      current.resolveConnect();
+      await seconds(0);
+      expect([old.connected, current.connected]).toEqual([false, true]);
+      current.lose(3);
+      await joinsAfter(5);
+      expect(lines('log', /try 1 of 20/)).toHaveLength(3);
+    });
+  });
+
+  it('leaves nothing of its own on a room that is lost while it is being left', async () => {
+    const livekit = await start();
+    vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValue(new Int16Array(4800));
+    await livekit.publishAudioStream(Buffer.from('audio'));
+    rooms[0].localParticipant.unpublishTrack.mockImplementation(async () => rooms[0].lose(3));
+    await livekit.disconnectRoom();
+    expect(rooms[0].removeAllListeners).toHaveBeenCalled();
+    await joinsNoMore();
   });
 });
 

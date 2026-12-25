@@ -34,6 +34,7 @@ src/
 │   │   ├── net-policy.ts        # The one outbound policy: what may be downloaded from where
 │   │   ├── world-url.ts         # WS_URL: validation, the world's origin, when the session token may be sent
 │   │   ├── session-tokens.ts    # The saved session tokens, one per world
+│   │   ├── jwt-expiry.ts        # When a token runs out (read, not verified)
 │   │   ├── log-url.ts           # How a URL is written into a log line (no credentials, no query values)
 │   │   ├── asset-root.ts        # Where the bundled files are on disk: next to dist/index.js when built, public/ from source
 │   │   ├── asset-bytes.ts       # An asset's bytes: bundled file, data: URL or policy download
