@@ -69,18 +69,18 @@ async function released(what: string, step: () => Promise<unknown> | undefined):
   }
 }
 
-// A JSON Web Token, or as much of one as is there: its header is a JSON object, so it starts with eyJ
-const JWT = /eyJ[\w-]{8,}(\.[\w-]*){0,2}/g;
-
 /**
- * Why a join failed, for the log: one line of at most 300 characters, without the token that lets
- * its holder into the room. The message can hold the voice server's own answer.
+ * Why a join failed, for the log: one line of at most 300 characters. The message can hold the
+ * voice server's own answer, and that the token that lets its holder into the room, so no word
+ * longer than 24 characters is written: a token is far longer, however it is encoded. Never throws.
  */
-function whyJoinFailed(error: any, token: unknown): string {
-  let message = String(error?.message || error);
-  // Whatever its form; one as short as a word is no secret, and would be cut out of other words
-  if (typeof token === 'string' && token.length >= 16) message = message.replaceAll(token, () => '<token>');
-  return oneLine(message.replace(JWT, '<token>'), 300);
+function whyJoinFailed(error: any): string {
+  try {
+    const words = oneLine(String(error?.message || error), 2000).split(' ');
+    return oneLine(words.map((word) => (word.length > 24 ? `<${word.length} characters>` : word)).join(' '), 300);
+  } catch {
+    return 'an error without a text';
+  }
 }
 
 export class AgentLiveKit extends System {
@@ -101,7 +101,7 @@ export class AgentLiveKit extends System {
     try {
       await this.join(opts);
     } catch (error: any) {
-      console.error('[LiveKit] Voice chat off: joining the voice room failed:', whyJoinFailed(error, opts?.token));
+      console.error('[LiveKit] Voice chat off: joining the voice room failed:', whyJoinFailed(error));
     }
   }
 
@@ -132,8 +132,8 @@ export class AgentLiveKit extends System {
         dynacast: true,
       });
     } catch (error: any) {
-      console.error('[LiveKit] Failed to connect to room:', whyJoinFailed(error, token));
       if (this.room === room) this.room = null;
+      console.error('[LiveKit] Failed to connect to room:', whyJoinFailed(error));
       return;
     }
     // Torn down or replaced while joining: disconnect() on a joining room is a no-op,

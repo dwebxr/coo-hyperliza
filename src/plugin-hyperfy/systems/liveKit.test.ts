@@ -169,29 +169,33 @@ describe('AgentLiveKit joins that come to nothing', () => {
     await expect(livekit.publishAudioStream(Buffer.from([0xff, 0xfb, 0x90, 0x00, 0, 0]))).resolves.toEqual({ played: 'none', reason: 'not connected to a voice room' });
   });
 
-  it.each([
-    ['the token as it was given', (token: string) => `client error: 401 Unauthorized - invalid token: ${token}, error: expired`, 'client error: 401 Unauthorized - invalid token: <token>, error: expired'],
-    ['it more than once, over more lines', (token: string) => `refused ${token}\nAuthorization: Bearer ${token}\n`, 'refused <token> Authorization: Bearer <token>'],
-    ['another token (a refreshed one), or the start of one', () => `no eyJhbGciOiJIUzI1NiJ9.eyJleHAiOjF9.c2lnbmF0dXJl, no eyJhbGciOiJIUzI1NiJ9.eyJleHAi`, 'no <token>, no <token>'],
-    ['a very long text', () => 'x'.repeat(5000), 'x'.repeat(300)],
-  ])('logs a failed join in one line without the token, when the voice server answers with %s', async (_what, answer, logged) => {
-    for (const token of ['eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjb28ifQ.dGhlLXNpZ25hdHVyZQ', 'an-opaque+token/of.some.kind$&==']) {
-      rooms.length = 0;
-      const lines = (['log', 'warn', 'error'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
-      const joining = new AgentLiveKit(worldOnLk()).deserialize({ ...opts, token });
-      await vi.waitFor(() => expect(rooms).toHaveLength(1));
-      rooms[0].rejectConnect(new Error(answer(token)));
-      await joining;
-      expect(lines[2].mock.calls.map((call) => call.join(' '))).toEqual([`[LiveKit] Failed to connect to room: ${logged}`]);
-      expect(JSON.stringify(lines.map((line) => line.mock.calls))).not.toContain(token);
-      // The same for what is thrown before the connection
-      const world = {};
-      installWorldNet(world, { voiceUrlProblem: async () => { throw new Error(answer(token)); } } as never);
-      lines[2].mockClear();
-      await new AgentLiveKit(world).deserialize({ ...opts, token });
-      expect(lines[2].mock.calls.map((call) => call.join(' '))).toEqual([`[LiveKit] Voice chat off: joining the voice room failed: ${logged}`]);
-      vi.restoreAllMocks();
-    }
+  const JWT = 'eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiJjb28iLCJleHAiOjF9.dGhlLXNpZ25hdHVyZS1vZi10aGUtdG9rZW4';
+  const [HEADER, CLAIMS, SIGNATURE] = JWT.split('.');
+  it.each<[string, unknown, string]>([
+    ['an ordinary reason', new Error('engine: signal failure: client error: 401 Unauthorized'), 'engine: signal failure: client error: 401 Unauthorized'],
+    ['the token', new Error(`401 Unauthorized - invalid token: ${JWT}, error: expired`), `401 Unauthorized - invalid token: <${JWT.length + 1} characters> error: expired`],
+    ['the token encoded', new Error(`refused ${encodeURIComponent(`${JWT}==`)}`), `refused <${JWT.length + 6} characters>`],
+    ['the token over more lines', new Error(`refused\n${HEADER}.${CLAIMS}.\n${SIGNATURE}\n`), `refused <${HEADER.length + CLAIMS.length + 2} characters> <${SIGNATURE.length} characters>`],
+    ['the token with characters in it that are not seen', new Error(`refused ${JWT.replace(/.{10}/g, '$&\u200b')}`), `refused <${JWT.length} characters>`],
+    ['a very long text', new Error('no '.repeat(5000)), 'no '.repeat(100).trim()],
+    ['something that has no text', Object.create(null), 'an error without a text'],
+  ])('logs in one line why a join failed, with no word long enough to be a token: %s', async (_what, thrown, logged) => {
+    rooms.length = 0;
+    const lines = (['log', 'warn', 'error'] as const).map((level) => vi.spyOn(console, level).mockImplementation(() => {}));
+    const errors = () => lines[2].mock.calls.splice(0).map((call) => call.join(' '));
+    const livekit = new AgentLiveKit(worldOnLk());
+    const joining = livekit.deserialize({ ...opts, token: JWT });
+    await vi.waitFor(() => expect(rooms).toHaveLength(1));
+    rooms[0].rejectConnect(thrown as Error);
+    await expect(joining).resolves.toBeUndefined();
+    expect(errors()).toEqual([`[LiveKit] Failed to connect to room: ${logged}`]);
+    expect((livekit as any).room).toBeNull();
+    // The same for what is thrown before the connection
+    const world = {};
+    installWorldNet(world, { voiceUrlProblem: async () => { throw thrown; } } as never);
+    await expect(new AgentLiveKit(world).deserialize({ ...opts, token: JWT })).resolves.toBeUndefined();
+    expect(errors()).toEqual([`[LiveKit] Voice chat off: joining the voice room failed: ${logged}`]);
+    for (const part of [HEADER, CLAIMS, SIGNATURE]) expect(JSON.stringify(lines.map((line) => line.mock.calls))).not.toContain(part);
   });
 
   it('never rejects when something before the connection throws (the voice server check, the native room): it says so once', async () => {
