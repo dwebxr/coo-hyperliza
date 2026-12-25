@@ -422,6 +422,22 @@ describe('AgentLiveKit joining the voice room again', () => {
       await joinsNoMore();
     });
 
+    it('is not even looked up for a join that was ended while the room before it was being left', async () => {
+      const check = vi.fn(async () => null);
+      const livekit = await start({ world: worldThat(check) });
+      vi.spyOn(livekit as any, 'convertToPcm').mockResolvedValue(new Int16Array(4800));
+      await livekit.publishAudioStream(Buffer.from('audio'));
+      let left!: () => void;
+      rooms[0].localParticipant.unpublishTrack.mockImplementation(() => new Promise<void>((resolve) => (left = resolve)));
+      const joining = livekit.deserialize({ ...opts, token: jwt(DAY) });
+      await seconds(0);
+      await livekit.disconnectRoom();
+      left();
+      await joining;
+      expect(check).toHaveBeenCalledTimes(1);
+      expect(rooms).toHaveLength(1);
+    });
+
     it('is tried again when its name could not be resolved', async () => {
       let down = true;
       const livekit = new AgentLiveKit(worldThat(async () => {

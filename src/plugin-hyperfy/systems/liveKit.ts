@@ -175,6 +175,7 @@ export class AgentLiveKit extends System {
   private async join(voice: VoiceRoom): Promise<void> {
     const { wsUrl, token } = voice;
     await this.leaveRoom();
+    if (this.voice !== voice) return;
     // The world names the voice server: judged like the world's downloads before the native client
     // gets it (lib/net-policy.ts voiceUrlProblem), each time
     let problem: string | null;
