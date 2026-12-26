@@ -518,6 +518,13 @@ describe('the bundled models load under their budgets', () => {
     expect(bundled.filter(([, kind]) => kind === 'emote').length).toBeGreaterThan(0);
   });
 
+  it('finds an avatar that anyone may use and pass on, as its own VRM metadata says', () => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const { meta } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))).extensions.VRM;
+    expect(meta.allowedUserName).toBe('Everyone');
+    expect(meta.licenseName).not.toBe('Redistribution_Prohibited');
+  });
+
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
     const budget = modelBudget(kind);
     const result = gltfCharge(new Uint8Array(readFileSync(path.join(root, file))), budget);
