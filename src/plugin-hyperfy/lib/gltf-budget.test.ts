@@ -525,6 +525,12 @@ describe('the bundled models load under their budgets', () => {
     expect(meta.licenseName).not.toBe('Redistribution_Prohibited');
   });
 
+  it('finds the upper chest in the avatar, which the emotes turn', () => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const { humanoid } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))).extensions.VRM;
+    expect(humanoid.humanBones.map(({ bone }: { bone: string }) => bone)).toContain('upperChest');
+  });
+
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
     const budget = modelBudget(kind);
     const result = gltfCharge(new Uint8Array(readFileSync(path.join(root, file))), budget);
