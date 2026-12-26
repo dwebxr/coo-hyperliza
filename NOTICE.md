@@ -18,6 +18,6 @@ Coo is distributed under the GNU General Public License, version 3 only (`GPL-3.
 
 ## Avatar
 
-- `src/plugin-hyperfy/public/avatars/avatar.vrm` was made for Coo. It is not covered by the GPL license above. The terms written in the file's own VRM metadata apply to it.
+- `src/plugin-hyperfy/public/avatars/avatar.vrm` was made for Coo: "Coo" by dwebxr, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), not under the GPL license above. The file's own VRM metadata says the same.
 
 Packages installed from npm keep their own licenses.

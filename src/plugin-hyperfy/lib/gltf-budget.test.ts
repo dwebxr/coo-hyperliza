@@ -522,7 +522,7 @@ describe('the bundled models load under their budgets', () => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const { meta } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))).extensions.VRM;
     expect(meta.allowedUserName).toBe('Everyone');
-    expect(meta.licenseName).not.toBe('Redistribution_Prohibited');
+    expect(meta.licenseName).toBe('CC_BY');
   });
 
   it('finds the upper chest in the avatar, which the emotes turn', () => {
