@@ -571,12 +571,15 @@ describe('the voice server URL the world sends (voiceUrlProblem)', () => {
     ['a host with one loopback address among public ones', 'wss://lk.mixed', '127.0.0.1, which is a loopback address'],
     ['a loopback literal while the world is elsewhere', 'wss://127.0.0.1', '127.0.0.1 is a loopback address'],
     ['the metadata address', 'wss://169.254.169.254', 'cloud metadata'],
-    ['a name nobody resolves', 'wss://nowhere.example', 'could not resolve nowhere.example'],
     ['credentials, even on the world', 'ws://user:pw@world.test:7880', 'user name or password'],
     ['another scheme', 'https://lk.example', 'https:// is not a voice server URL'],
     ['not a URL', 'lk.example', 'not a valid absolute URL'],
   ])('refuses %s', async (_name, url, why) => {
     expect(await world('http://world.test:3000').policy.voiceUrlProblem(url)).toContain(why);
+  });
+
+  it('throws, rather than refusing the URL, when the name could not be resolved', async () => {
+    await expect(world('http://world.test:3000').policy.voiceUrlProblem('wss://nowhere.example')).rejects.toMatchObject({ kind: 'network', message: expect.stringContaining('could not resolve nowhere.example') });
   });
 
   it('refuses anything but a string, and a world with no origin gets no host exception', async () => {

@@ -301,6 +301,7 @@ export class NetPolicy {
    * loopback spellings count as one host) it is allowed, as the world's own downloads are. Anywhere
    * else: wss: on the default port, on a host whose every address is public. The native client
    * resolves the name again when it connects, and its media (ICE) connections are not checked here.
+   * Throws SafeFetchError when the name could not be resolved: that says nothing against the URL.
    */
   async voiceUrlProblem(wsUrl: unknown): Promise<string | null> {
     if (typeof wsUrl !== 'string') return 'the voice server URL is not a string';
@@ -325,7 +326,7 @@ export class NetPolicy {
       await this.#addressesOf(hostname, false);
       return null;
     } catch (error) {
-      if (error instanceof SafeFetchError) return error.message;
+      if (error instanceof SafeFetchError && error.kind === 'refused') return error.message;
       throw error;
     }
   }

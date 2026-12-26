@@ -14,7 +14,9 @@ import { System } from '../hyperfy/src/core/systems/System';
 import { spawn } from 'node:child_process';
 import { childEnv } from '../lib/child-env';
 import { describeUrl } from '../lib/log-url';
-import { worldNet } from '../lib/net-policy';
+import { jwtExpiry } from '../lib/jwt-expiry';
+import { SafeFetchError, worldNet } from '../lib/net-policy';
+import { computeReconnectDelay, RECONNECT_MAX_DELAY_MS } from '../lib/reconnect';
 import { oneLine } from '../lib/text';
 import { worldVoice } from '../lib/world-voice';
 import type { Played } from '../lib/playback';
@@ -46,8 +48,27 @@ export interface PlaybackOutcome {
 }
 
 const FFMPEG_TIMEOUT_MS = 30_000;
-// How long leaving a room waits for each native step (unpublish, close): a join waits for it
+// How long leaving a room waits for each native step (unpublish, close): a join that replaces the room waits for it
 const RELEASE_STEP_TIMEOUT_MS = 5_000;
+
+/** How often the voice room is joined again in one connection to the world. The SDK keeps a little of every room it lost. */
+const MAX_REJOINS = 20;
+/** A room that held this long was a good one: the waits between the tries start over */
+const GOOD_ROOM_MS = 60_000;
+/** What this machine's clock may be ahead of the voice server's */
+const CLOCK_SKEW_MS = 60_000;
+
+/** The voice room the world named, and the tries to join it again (one per snapshot that names one) */
+interface VoiceRoom {
+  readonly wsUrl: string;
+  /** The newest one: the voice server hands out fresh ones while the room is joined */
+  token: string;
+  /** Tries to join again, in all and since the last room that was a good one */
+  rejoins: number;
+  streak: number;
+  joinedAt: number;
+  timer?: NodeJS.Timeout;
+}
 
 /** Waits for `step` to settle, at most RELEASE_STEP_TIMEOUT_MS; a failure is logged, never thrown. */
 async function released(what: string, step: () => Promise<unknown> | undefined): Promise<void> {
@@ -88,8 +109,8 @@ export class AgentLiveKit extends System {
   private room: Room | null = null;
   private audioSource: AudioSource | null = null;
   private localTrack: LocalAudioTrack | null = null;
-  /** Bumped by every join and every teardown: a join that is no longer the latest stops */
-  private joinId = 0;
+  /** What is joined, being joined or to be joined again. A join whose own is no longer this one stops. */
+  private voice: VoiceRoom | null = null;
   /** Fires once the current room is left or lost; a new one for each room */
   private left = new AbortController();
 
@@ -99,28 +120,78 @@ export class AgentLiveKit extends System {
 
   // Called by ClientNetwork without awaiting, so this never rejects: whatever fails is logged here
   async deserialize(opts: LiveKitInitOptions): Promise<void> {
+    this.forgetVoice();
+    if (!opts) {
+      console.log('[LiveKit] No LiveKit options provided by server - voice chat not available');
+      await this.leaveRoom();
+      return;
+    }
+    // Set before the first await: a teardown (disconnectRoom) or a later snapshot from here on wins
+    this.voice = { wsUrl: opts.wsUrl, token: opts.token, rejoins: 0, streak: 0, joinedAt: 0 };
+    await this.tryJoin(this.voice);
+  }
+
+  /** Joins the room of `voice`. Never rejects. */
+  private async tryJoin(voice: VoiceRoom): Promise<void> {
     try {
-      await this.join(opts);
+      await this.join(voice);
     } catch (error: any) {
+      if (this.voice !== voice) return;
+      // Nothing a later try would do better at
+      this.voice = null;
       console.error('[LiveKit] Voice chat off: joining the voice room failed:', whyJoinFailed(error));
+      await this.leaveRoom();
     }
   }
 
-  private async join(opts: LiveKitInitOptions): Promise<void> {
-    if (!opts) {
-      console.log('[LiveKit] No LiveKit options provided by server - voice chat not available');
+  /** Nothing is joined again from here on, and a join in progress stops. */
+  private forgetVoice(): void {
+    clearTimeout(this.voice?.timer);
+    this.voice = null;
+  }
+
+  /** Plans the next try to join `voice`, which could not be joined or was lost for `reason`, or gives it up. */
+  private joinAgainLater(voice: VoiceRoom, reason?: DisconnectReason): void {
+    // Another connection of the same name took the place: most likely one that is about to end, and not to be fought over
+    const delay = reason === DisconnectReason.DUPLICATE_IDENTITY ? RECONNECT_MAX_DELAY_MS : computeReconnectDelay(voice.streak);
+    const expiry = jwtExpiry(voice.token);
+    let why = '';
+    if (reason === DisconnectReason.PARTICIPANT_REMOVED) why = 'the agent was removed from it';
+    else if (reason === DisconnectReason.ROOM_DELETED) why = 'it was deleted';
+    else if (voice.rejoins >= MAX_REJOINS) why = `${MAX_REJOINS} tries were made`;
+    else if (expiry !== null && expiry + CLOCK_SKEW_MS < Date.now() + delay) why = 'the token for it runs out';
+    if (why) {
+      this.voice = null;
+      console.warn(`[LiveKit] The voice room is not joined again (${why}): the voice is back with the next connection to the world`);
       return;
     }
-    const { wsUrl, token } = opts;
-    // Taken before the first await: a teardown (disconnectRoom) or a later join from here on wins
-    const join = ++this.joinId;
+    voice.rejoins++;
+    voice.streak++;
+    console.log(`[LiveKit] Joining the voice room again in ${Math.round(delay / 1000)} s (try ${voice.rejoins} of ${MAX_REJOINS})`);
+    voice.timer = setTimeout(() => void this.tryJoin(voice), delay);
+    voice.timer.unref?.();
+  }
+
+  private async join(voice: VoiceRoom): Promise<void> {
+    const { wsUrl, token } = voice;
     await this.leaveRoom();
+    if (this.voice !== voice) return;
     // The world names the voice server: judged like the world's downloads before the native client
-    // gets it (lib/net-policy.ts voiceUrlProblem)
-    const problem = await worldNet(this.world).voiceUrlProblem(wsUrl);
-    if (join !== this.joinId) return;
+    // gets it (lib/net-policy.ts voiceUrlProblem), each time
+    let problem: string | null;
+    try {
+      problem = await worldNet(this.world).voiceUrlProblem(wsUrl);
+    } catch (error: any) {
+      if (!(error instanceof SafeFetchError)) throw error;
+      if (this.voice !== voice) return;
+      console.error(`[LiveKit] Failed to look up the voice server ${describeUrl(wsUrl)}:`, whyJoinFailed(error));
+      this.joinAgainLater(voice);
+      return;
+    }
+    if (this.voice !== voice) return;
     if (problem) {
       console.warn(`[LiveKit] Voice chat off: the voice server ${describeUrl(wsUrl)} the world named is refused (${problem})`);
+      this.voice = null;
       return;
     }
     console.log('[LiveKit] Connecting to:', describeUrl(wsUrl));
@@ -134,7 +205,9 @@ export class AgentLiveKit extends System {
       });
     } catch (error: any) {
       if (this.room === room) this.room = null;
+      if (this.voice !== voice) return;
       console.error('[LiveKit] Failed to connect to room:', whyJoinFailed(error));
+      this.joinAgainLater(voice);
       return;
     }
     // Torn down or replaced while joining: disconnect() on a joining room is a no-op,
@@ -145,6 +218,7 @@ export class AgentLiveKit extends System {
       return;
     }
     console.log('[LiveKit] Connected to room');
+    voice.joinedAt = Date.now();
     this.setupRoomEvents(room);
     // Lost before its events were followed
     if (!room.isConnected) await this.lost(room);
@@ -152,24 +226,29 @@ export class AgentLiveKit extends System {
 
   /**
    * The connection to `room` is gone for good (the SDK has given up reconnecting by itself, or the
-   * voice server ended it). When it is the current room, it is let go: a playback in progress stops
-   * there, and until another join nothing is played, so replies go out as text. Never rejects.
+   * voice server ended it). When it is the current room, it is let go: a playback that has begun in it
+   * stops there, and until it is joined again nothing is played, so replies go out as text. Never rejects.
    */
   private async lost(room: Room, reason?: DisconnectReason): Promise<void> {
     // One that was left or replaced: its end is no loss
     if (this.room !== room) return;
     console.warn(`[LiveKit] The connection to the voice room was lost (${DisconnectReason[reason ?? -1] ?? 'no reason given'}): replies go out as text`);
-    // The SDK holds on to a room it lost: not to this system and its world with it
-    room.removeAllListeners();
+    // Planned before anything is awaited: a teardown or a newer snapshot from here on ends it
+    const voice = this.voice;
+    if (voice) {
+      if (typeof room.token === 'string' && room.token) voice.token = room.token;
+      if (Date.now() - voice.joinedAt >= GOOD_ROOM_MS) voice.streak = 0;
+      this.joinAgainLater(voice, reason);
+    }
     await this.leaveRoom();
   }
 
   /**
-   * Leaves the current room, and stops a join in progress. Does not call rtc-node's dispose(),
+   * Leaves the current room for good, and stops a join in progress. Does not call rtc-node's dispose(),
    * which would shut down the native runtime and make later reconnects impossible.
    */
   async disconnectRoom(): Promise<void> {
-    this.joinId++;
+    this.forgetVoice();
     await this.leaveRoom();
   }
 
@@ -179,6 +258,8 @@ export class AgentLiveKit extends System {
     const source = this.audioSource;
     this.room = null;
     this.left.abort();
+    // The SDK holds on to a room it lost, at whatever moment: not to this system and its world with it
+    room?.removeAllListeners();
     // The track and source belong to the old room's publication.
     this.audioSource = null;
     this.localTrack = null;

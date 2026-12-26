@@ -5,7 +5,7 @@ Start with the agent's log: most of these have a line of their own there.
 ## Voice Not Playing
 - Check if ffmpeg is installed: `which ffmpeg`
 - Verify ElevenLabs API key is correct
-- Check LiveKit connection logs. `[LiveKit] The connection to the voice room was lost (…)` means that Coo answers in chat and hears nobody until it joins the world again; restart it to get the voice back sooner
+- Check LiveKit connection logs. `[LiveKit] The connection to the voice room was lost (…)` means that Coo answers in chat and hears nobody for now. It joins the room again by itself: after about 5 seconds, then at longer waits of up to 5 minutes, at most 20 times in one connection to the world. When another connection took its place in the room (`DUPLICATE_IDENTITY`), it waits 5 minutes at once. A first join that fails is tried again in the same way, a voice server refused by the download rules (`… the world named is refused (…)`) is not. `[LiveKit] The voice room is not joined again (…)` says that it gave up and why (it was removed from the room, the room was deleted, its token runs out, or all tries were used up): restart it to get the voice back. After `[LiveKit] Voice chat off: …` it is not joined again either
 
 ## Agent Receives Chat but Does Not Answer ("come here" Still Works)
 - The log says `[Bootstrap] Turn handling failed: the model API answered 401 (authentication_error): the API key was not accepted (expired, revoked or wrong): ANTHROPIC_API_KEY`: put a valid Claude API key in `ANTHROPIC_API_KEY` and restart. If the key in `.env` is valid, check whether the shell the agent is started from exports another `ANTHROPIC_API_KEY`.
