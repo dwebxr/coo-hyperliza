@@ -307,15 +307,15 @@ export class AgentLiveKit extends System {
       void this.lost(room, reason);
     });
 
-    // The SDK's types say there always is a participant: there is none when they have left already
+    // The SDK's types say there always is a participant: there is none when it does not know them (any more)
     room.on(RoomEvent.TrackPublished, (_publication, participant: RemoteParticipant | undefined) => {
-      console.log(`[LiveKit] TrackPublished by ${participant ? participant.identity : 'someone who has left'}`);
+      console.log(`[LiveKit] TrackPublished by ${participant ? participant.identity : 'someone unknown'}`);
     });
 
     // Never rejects (the room does not await it): a listener that throws on a frame is said once
     // for the track and the frames go on; a stream that fails ends there, said once
     room.on(RoomEvent.TrackSubscribed, async (track: RemoteTrack | undefined, _publication, participant) => {
-      // The SDK hands over no track, whatever its types say, when it is of a kind it does not know
+      // The SDK can hand over no track, whatever its types say, for one of a kind it does not know
       if (!track) {
         console.log(`[LiveKit] TrackSubscribed: neither audio nor video, from ${participant.identity}`);
         return;

@@ -1205,7 +1205,7 @@ describe('AgentLiveKit and the audio of other participants', () => {
     expect(heard).toHaveLength(2);
   });
 
-  it('takes a track announced for someone who has left already, and a subscribed one that is neither audio nor video, without failing', async () => {
+  it('takes a track announced for someone the SDK does not know, and a subscribed one that is neither audio nor video, without failing', async () => {
     const { heard, subscribed } = await listening();
     const published = rooms[0].on.mock.calls.find(([event]: [string]) => event === 'trackPublished')[1];
     // What the SDK hands over then: no participant, and no track
@@ -1214,7 +1214,7 @@ describe('AgentLiveKit and the audio of other participants', () => {
     await expect(subscribed(undefined, {}, { identity: 'alice' })).resolves.toBeUndefined();
     expect(heard).toEqual([]);
     expect(vi.mocked(console.log).mock.calls.map(([line]) => line).filter((line) => /Track/.test(line))).toEqual([
-      '[LiveKit] TrackPublished by someone who has left',
+      '[LiveKit] TrackPublished by someone unknown',
       '[LiveKit] TrackPublished by alice',
       '[LiveKit] TrackSubscribed: neither audio nor video, from alice',
     ]);
