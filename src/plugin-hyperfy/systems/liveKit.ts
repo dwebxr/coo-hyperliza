@@ -3,6 +3,8 @@ import {
   AudioSource,
   DisconnectReason,
   LocalAudioTrack,
+  type RemoteParticipant,
+  type RemoteTrack,
   Room,
   TrackPublishOptions,
   TrackSource,
@@ -305,13 +307,19 @@ export class AgentLiveKit extends System {
       void this.lost(room, reason);
     });
 
-    room.on(RoomEvent.TrackPublished, (publication, participant) => {
-      console.log(`[LiveKit] TrackPublished by ${participant.identity}`);
+    // The SDK's types say there always is a participant: there is none when they have left already
+    room.on(RoomEvent.TrackPublished, (_publication, participant: RemoteParticipant | undefined) => {
+      console.log(`[LiveKit] TrackPublished by ${participant ? participant.identity : 'someone who has left'}`);
     });
 
     // Never rejects (the room does not await it): a listener that throws on a frame is said once
     // for the track and the frames go on; a stream that fails ends there, said once
-    room.on(RoomEvent.TrackSubscribed, async (track, _publication, participant) => {
+    room.on(RoomEvent.TrackSubscribed, async (track: RemoteTrack | undefined, _publication, participant) => {
+      // The SDK hands over no track, whatever its types say, when it is of a kind it does not know
+      if (!track) {
+        console.log(`[LiveKit] TrackSubscribed: neither audio nor video, from ${participant.identity}`);
+        return;
+      }
       console.log(`[LiveKit] TrackSubscribed: ${track.kind} from ${participant.identity}`);
       if (track.kind !== TrackKind.KIND_AUDIO) return;
       let listenerFailed = false;
