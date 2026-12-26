@@ -75,6 +75,8 @@ function scene() {
     events: { emit: vi.fn() },
     rig: { position: new THREE.Vector3() },
     camera: { position: { z: 10 } },
+    // The voice room is joined; nothing is played, as nothing is synthesized
+    livekit: { inRoom: true, disconnectRoom: async () => {} },
     entities: { player, items, getPlayer: (id: string) => (id === 'builder-1' ? bob : undefined) },
   });
   installWorldChat(world);

@@ -30,13 +30,37 @@ const PLAYED = { played: 'all' } as const;
 
 function setup(publishAudioStream: (...args: any[]) => Promise<unknown>) {
   const player = { setSpeaking: vi.fn() };
-  const livekit = { publishAudioStream: vi.fn(publishAudioStream), on: vi.fn(), off: vi.fn() };
+  const livekit = { inRoom: true, publishAudioStream: vi.fn(publishAudioStream), on: vi.fn(), off: vi.fn() };
   const world = { livekit, entities: { player } };
   const session = sessionFor(world);
   return { manager: session.voice, session, livekit, player };
 }
 
 const audio = (label: string) => Buffer.from(label);
+
+describe('speaking without a voice room', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('asks for no speech in a world without voice', async () => {
+    const utils = await import('../utils');
+    const synthesized = vi.spyOn(utils, 'generateSpeech').mockResolvedValue(audio('speech') as never);
+    await expect(sessionFor({ entities: {} }).voice.speak('Hello')).resolves.toBe('none');
+    expect(synthesized).not.toHaveBeenCalled();
+  });
+
+  it('asks no provider for speech while the voice room is not joined, and does again once it is', async () => {
+    const utils = await import('../utils');
+    const synthesized = vi.spyOn(utils, 'generateSpeech').mockResolvedValue(audio('speech') as never);
+    const { manager, livekit, player } = setup(async () => PLAYED);
+    livekit.inRoom = false;
+    await expect(manager.speak('Hello')).resolves.toBe('none');
+    expect(synthesized).not.toHaveBeenCalled();
+    expect(player.setSpeaking).not.toHaveBeenCalled();
+    livekit.inRoom = true;
+    await expect(manager.speak('Hello again')).resolves.toBe('all');
+    expect(synthesized.mock.calls.map(([text]) => text)).toEqual(['Hello again']);
+  });
+});
 
 describe('VoiceManager playback queue', () => {
   beforeEach(() => {
@@ -367,7 +391,7 @@ function listening({
 }: { transcribe?: (wav: Buffer) => Promise<unknown>; hasModel?: boolean; limits?: typeof noLimits | Record<string, number | null>; absent?: string[] } = {}) {
   const budget = new UsageBudget({ ...noLimits, ...limits } as any);
   resetUsageBudget(budget);
-  const livekit = { on: vi.fn(), off: vi.fn(), publishAudioStream: vi.fn(async () => PLAYED) };
+  const livekit = { inRoom: true, on: vi.fn(), off: vi.fn(), publishAudioStream: vi.fn(async () => PLAYED) };
   // Everyone who speaks is a player in the world until they leave (or never was: `absent`)
   const gone = new Set<string>(absent);
   const events = new Events({});
@@ -1180,7 +1204,7 @@ describe('VoiceManager.speak and links', () => {
     const utils = await import('../utils');
     const tts = vi.spyOn(utils, 'generateSpeech').mockResolvedValue(null);
     vi.spyOn(console, 'log').mockImplementation(() => {});
-    const manager = sessionFor({}).voice;
+    const manager = sessionFor({ livekit: { inRoom: true } }).voice;
     await manager.speak('Here you go https://open-pay.jp/ja/@a?product=x');
     await manager.speak('See https://a.test/x?y=1#z and http://b.test/y, then tell me');
     expect(tts.mock.calls).toEqual([['Here you go'], ['See  and  then tell me']]);
@@ -1350,11 +1374,15 @@ describe('VoiceManager delivery', () => {
   });
 });
 
-it('does not count an utterance that could not be played because the world has no voice room', async () => {
+it('does not count an utterance that could not be played because the voice room went away while it was synthesized', async () => {
   const utils = await import('../utils');
-  const tts = vi.spyOn(utils, 'generateSpeech').mockResolvedValue(Buffer.from('audio'));
+  const world: any = { entities: {}, livekit: { inRoom: true, publishAudioStream: async () => ({ played: 'none', reason: 'not connected to a voice room' }) } };
+  const tts = vi.spyOn(utils, 'generateSpeech').mockImplementation(async () => {
+    world.livekit.inRoom = false;
+    return Buffer.from('audio');
+  });
   try {
-    const session = sessionFor({ entities: {} });
+    const session = sessionFor(world);
     const result = await session.runTurn({ origin: 'voice', requesterId: 'p1' }, async () => [await session.voice.speak('Hello there'), turnDelivered(currentTurn())]);
     expect(result).toEqual(['none', false]);
     // It got as far as having audio to play
@@ -1419,7 +1447,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
       progress.frames = 1;
       throw new Error('capture failed');
     });
-    const { run, posted, outcome } = await voiceTurn({ livekit: { publishAudioStream } });
+    const { run, posted, outcome } = await voiceTurn({ livekit: { inRoom: true, publishAudioStream } });
     await run();
     expect(posted()).toEqual(['Hi Alice']);
     expect(outcome.delivered).toBe(true);
@@ -1435,7 +1463,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
         progress.frames = 2;
         return new Promise(() => {});
       });
-      const { run, posted } = await voiceTurn({ livekit: { publishAudioStream } });
+      const { run, posted } = await voiceTurn({ livekit: { inRoom: true, publishAudioStream } });
       const turn = run();
       await vi.advanceTimersByTimeAsync(120_000);
       await turn;
@@ -1451,7 +1479,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
     vi.spyOn(console, 'info').mockImplementation(() => {});
     const long = `${'A sentence of the reply. '.repeat(40)}The end.`;
     expect(Array.from(long).length).toBeGreaterThan(MAX_SPOKEN_CODE_POINTS);
-    const { run, posted } = await voiceTurn({ livekit: { publishAudioStream: vi.fn(async () => PLAYED) }, reply: { text: long } });
+    const { run, posted } = await voiceTurn({ livekit: { inRoom: true, publishAudioStream: vi.fn(async () => PLAYED) }, reply: { text: long } });
     await run();
     expect(Array.from(tts.mock.calls[0][0]).length).toBeLessThanOrEqual(MAX_SPOKEN_CODE_POINTS);
     // The whole reply, in the chunks the world's chat takes (cut at spaces)
@@ -1463,7 +1491,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
     const utils = await import('../utils');
     vi.spyOn(utils, 'generateSpeech').mockResolvedValue(Buffer.from('audio'));
     vi.spyOn(console, 'info').mockImplementation(() => {});
-    const { run, posted, outcome, runtime } = await voiceTurn({ livekit: { publishAudioStream: vi.fn(async () => PLAYED) } });
+    const { run, posted, outcome, runtime } = await voiceTurn({ livekit: { inRoom: true, publishAudioStream: vi.fn(async () => PLAYED) } });
     await run();
     expect(posted()).toEqual([]);
     expect(outcome.delivered).toBe(true);
@@ -1480,7 +1508,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
     const utils = await import('../utils');
     for (const method of ['log', 'warn', 'info'] as const) vi.spyOn(console, method).mockImplementation(() => {});
     const publishAudioStream = vi.fn(async () => PLAYED);
-    const ctx = await voiceTurn({ livekit: { publishAudioStream, disconnectRoom: vi.fn(async () => {}) } });
+    const ctx = await voiceTurn({ livekit: { inRoom: true, publishAudioStream, disconnectRoom: vi.fn(async () => {}) } });
     vi.spyOn(utils, 'generateSpeech').mockImplementation(async () => {
       change(ctx);
       return Buffer.from('audio');
@@ -1501,7 +1529,7 @@ describe('VoiceManager voice replies (a voice turn answered through the one deli
       void ctx.session.end();
       return { played: 'partial', reason: 'stopped' } as const;
     });
-    ctx = await voiceTurn({ livekit: { publishAudioStream, disconnectRoom: vi.fn(async () => {}) } });
+    ctx = await voiceTurn({ livekit: { inRoom: true, publishAudioStream, disconnectRoom: vi.fn(async () => {}) } });
     await ctx.run();
     expect(ctx.posted()).toEqual([]);
     expect(ctx.runtime.createMemory).toHaveBeenCalledTimes(1);
