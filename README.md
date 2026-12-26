@@ -203,7 +203,7 @@ All of them, with the rest: [Troubleshooting](docs/troubleshooting.md).
 
 ## License
 
-MIT License
+[GPL-3.0-only](LICENSE): Coo contains and bundles code of Hyperfy, which is under that license. What comes from whom, and the MIT notice of the Eliza project that Coo started from: [NOTICE.md](NOTICE.md).
 
 ## Credits
 
