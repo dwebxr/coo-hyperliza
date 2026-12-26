@@ -653,6 +653,25 @@ describe('AgentLiveKit playback outcome', () => {
     vi.restoreAllMocks();
   });
 
+  it('is in the room from the join until it is left or lost, also when the room has not said so yet', async () => {
+    rooms.length = 0;
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const livekit = new AgentLiveKit(worldOnLk());
+    expect(livekit.inRoom).toBe(false);
+    const joining = livekit.deserialize(opts);
+    await vi.waitFor(() => expect(rooms).toHaveLength(1));
+    expect(livekit.inRoom).toBe(false);
+    rooms[0].resolveConnect();
+    await joining;
+    expect(livekit.inRoom).toBe(true);
+    rooms[0].connected = false;
+    expect(livekit.inRoom).toBe(false);
+    rooms[0].connected = true;
+    await livekit.disconnectRoom();
+    expect(livekit.inRoom).toBe(false);
+  });
+
   it('reports nothing played when no room is connected', async () => {
     vi.spyOn(console, 'log').mockImplementation(() => {});
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -971,7 +990,7 @@ describe('AgentLiveKit playback outcome', () => {
     it('while a reply is spoken: the reply is posted as text, and so is the next one', async () => {
       const livekit = await joined();
       const utils = await import('../utils');
-      vi.spyOn(utils, 'generateSpeech').mockResolvedValue(mp3(3));
+      const synthesized = vi.spyOn(utils, 'generateSpeech').mockResolvedValue(mp3(3));
       const publish = rooms[0].localParticipant.publishTrack;
       publish.mockImplementation(async (track: any) => {
         // With the second frame after the lead-in silence
@@ -983,6 +1002,8 @@ describe('AgentLiveKit playback outcome', () => {
       expect(first).toMatchObject({ delivery: { spoken: 'partial', posted: true }, posted: ['Hello there!'] });
       const second = await deliverOver(livekit, { text: 'Still here.' });
       expect(second).toMatchObject({ delivery: { spoken: 'none', posted: true }, posted: ['Still here.'] });
+      // No speech is asked for that nobody would hear
+      expect(synthesized.mock.calls.map(([text]) => text)).toEqual(['Hello there!']);
     });
   });
 

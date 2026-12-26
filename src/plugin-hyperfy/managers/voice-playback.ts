@@ -62,7 +62,8 @@ export class VoicePlayback {
 
   /**
    * Synthesizes text and plays it in the world. Never throws. Resolves to how much of it was
-   * played: 'none' when there is nothing to say, the voice limit is reached, TTS failed, or no
+   * played: 'none' when there is nothing to say, the voice room is not joined (no speech is asked for
+   * then), the voice limit is reached, TTS failed, or no
    * audio went out (also when `admit` said no before any did); 'partial' when the playback stopped,
    * failed, timed out, or was cut by the end of its turn or by `admit` after some of it went out, and also when all of it played but not
    * all of the reply was said (it was longer than what is said aloud, or it had links, which are
@@ -78,6 +79,10 @@ export class VoicePlayback {
     const turn = currentTurn();
     if (!text || this.stopped || (turn && !turn.live)) return 'none';
     if (admit && !admit()) return 'none';
+    if (!this.session.world?.livekit?.inRoom) {
+      logger.info('[VoiceManager] Not speaking: the voice room is not joined');
+      return 'none';
+    }
     // Capped before anything is synthesized or counted
     const spoken = spokenPart(text);
     text = spoken.text;

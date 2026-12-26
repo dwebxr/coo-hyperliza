@@ -120,6 +120,11 @@ export class AgentLiveKit extends System {
     super(world);
   }
 
+  /** Whether the voice room is joined, and was not left or lost since (also while the SDK reconnects by itself) */
+  get inRoom(): boolean {
+    return this.room?.isConnected === true;
+  }
+
   // Called by ClientNetwork without awaiting, so this never rejects: whatever fails is logged here
   async deserialize(opts: LiveKitInitOptions): Promise<void> {
     this.forgetVoice();

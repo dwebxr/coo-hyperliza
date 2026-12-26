@@ -802,6 +802,8 @@ describe('HyperfyService chat intake (the path from a chatAdded packet to a turn
       // event below: for 'slow' it waits (a model call that takes too long), then carries on
       const { s, runtime, world, posted, send } = chatSetup({ realManager: true });
       world.controls = { faceEntity: vi.fn().mockResolvedValue(undefined), stopAllActions: vi.fn() };
+      // The voice room is joined: only the end of its slot keeps the late reply from being spoken
+      world.livekit = { inRoom: true, on: vi.fn(), off: vi.fn(), disconnectRoom: async () => {} };
       const order: string[] = [];
       const playEmote = vi.spyOn(s.emotes, 'playEmote');
       let resume!: () => void;
