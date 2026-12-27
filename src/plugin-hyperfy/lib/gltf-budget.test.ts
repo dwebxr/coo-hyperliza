@@ -522,6 +522,7 @@ describe('the bundled models load under their budgets', () => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const { meta } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))).extensions.VRM;
     expect(meta.allowedUserName).toBe('Everyone');
+    expect(meta.author).toBe('制作：dWebXR Lab／デザイン：Muse／3D・VRM制作：Coo');
     expect(meta.licenseName).toBe('CC_BY');
     expect(meta.violentUssageName).toBe('Disallow');
     expect(meta.sexualUssageName).toBe('Disallow');
