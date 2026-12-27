@@ -588,7 +588,8 @@ async function main() {
         if (!node.isMesh) return;
         // A toon mesh with an outline has two materials
         for (const material of [node.material].flat()) {
-          if (material.isMToonMaterial) toon++;
+          // The renderer gives a material its program when it first draws it
+          if (material.isMToonMaterial && window.renderer.properties.get(material).currentProgram) toon++;
           if (material.transmission > 0) glass++;
         }
       });
@@ -614,7 +615,7 @@ async function main() {
           if (!node.isMesh) return;
           const toon = [node.material].flat().every((material) => material.isMToonMaterial);
           if (node.geometry.attributes.tangent) toon ? toonWithTangents++ : plainWithTangents++;
-          for (const material of [node.material].flat()) if (material.isMToonMaterial && material.normalMap) toonNormalMaps++;
+          for (const material of [node.material].flat()) if (material.isMToonMaterial && material.normalMap && window.renderer.properties.get(material).currentProgram) toonNormalMaps++;
         });
       }
       return { avatars: window.activeVRMInstances.length, toonNormalMaps, toonWithTangents, plainWithTangents };
@@ -635,12 +636,15 @@ async function main() {
         return found;
       })(),
       textured: (() => {
+        // The environment's own: neither the sky's nor the avatars'
+        const worn = new Set();
+        for (const instance of window.activeVRMInstances) instance.raw.scene.traverse((node) => worn.add(node));
         let count = 0;
-        window.scene.traverse((node) => node.isMesh && node.material.map && count++);
+        window.scene.traverse((node) => node.isMesh && !worn.has(node) && node.geometry.type !== 'SphereGeometry' && node.material.map?.image && count++);
         return count;
       })(),
     }));
-    check("the visitor's avatar is in the scene, and the sky and the environment have their textures back", drawn.avatars === 1 && drawn.skyHasTexture && drawn.textured >= 2, JSON.stringify(drawn));
+    check("the visitor's avatar is in the scene, and the sky and the environment have their textures back", drawn.avatars === 1 && drawn.skyHasTexture && drawn.textured >= 1, JSON.stringify(drawn));
     const loadedMemory = treeMemory(chromium.pid);
     console.log(`  info  Chromium's process tree with the bundled avatar, environment, HDR and snapshots taken: ${inGiB(loadedMemory)}; the largest the watchdog sampled during page calls so far: ${inGiB(manager.watchdog.peakSampleBytes)} (watchdog limit ${inGiB(manager.watchdog.limitBytes)})`);
     check('the bundled workload stays below three quarters of the watchdog limit', manager.watchdog.peakSampleBytes < 0.75 * manager.watchdog.limitBytes, `peak ${inGiB(manager.watchdog.peakSampleBytes)} of ${inGiB(manager.watchdog.limitBytes)}`);
