@@ -82,19 +82,61 @@ export function fakeWorld({ environment, skyTextureId }) {
   };
 }
 
+/** The avatar with toon materials, as many avatars have; the bundled one has plain glTF ones. */
+export function withToonMaterials(vrm) {
+  const { json, bin } = readGlb(vrm);
+  json.extensions.VRM.materialProperties = json.materials.map((material) => {
+    const texture = material.pbrMetallicRoughness?.baseColorTexture?.index ?? 0;
+    return {
+      name: material.name,
+      shader: 'VRM/MToon',
+      renderQueue: 2000,
+      floatProperties: { _Cutoff: 0.5, _BumpScale: 1, _ShadeToony: 0.9, _OutlineWidth: 0.07, _OutlineWidthMode: 1, _BlendMode: 0, _CullMode: 2, _OutlineCullMode: 1, _SrcBlend: 1, _DstBlend: 0, _ZWrite: 1 },
+      vectorProperties: { _Color: [1, 1, 1, 1], _ShadeColor: [0.8, 0.8, 0.9, 1], _OutlineColor: [0.1, 0.1, 0.3, 1] },
+      textureProperties: { _MainTex: texture, _ShadeTexture: texture },
+      keywordMap: { MTOON_OUTLINE_WIDTH_WORLD: true, MTOON_OUTLINE_COLOR_FIXED: true },
+      tagMap: { RenderType: 'Opaque' },
+    };
+  });
+  return writeGlb(json, [bin]);
+}
+
+function readGlb(glb) {
+  const view = new DataView(glb.buffer, glb.byteOffset, glb.byteLength);
+  const jsonLength = view.getUint32(12, true);
+  const json = JSON.parse(Buffer.from(glb.subarray(20, 20 + jsonLength)).toString('utf8'));
+  const binLength = view.getUint32(20 + jsonLength, true);
+  return { json, bin: Buffer.from(glb.subarray(28 + jsonLength, 28 + jsonLength + binLength)) };
+}
+
+/** `chunks` are the binary part, in order; each one's length is a multiple of four. */
+function writeGlb(json, chunks) {
+  const binLength = chunks.reduce((sum, chunk) => sum + chunk.length, 0);
+  json.buffers[0].byteLength = binLength;
+  let text = Buffer.from(JSON.stringify(json), 'utf8');
+  if (text.length % 4) text = Buffer.concat([text, Buffer.alloc(4 - (text.length % 4), ' ')]);
+  const header = Buffer.alloc(20);
+  header.write('glTF', 0, 'latin1');
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(28 + text.length + binLength, 8);
+  header.writeUInt32LE(text.length, 12);
+  header.writeUInt32LE(0x4e4f534a, 16);
+  const bin = Buffer.alloc(8);
+  bin.writeUInt32LE(binLength, 0);
+  bin.writeUInt32LE(0x004e4942, 4);
+  return new Uint8Array(Buffer.concat([header, text, bin, ...chunks]));
+}
+
 /**
- * The avatar with a normal map on every material and tangents on every mesh, which the bundled
- * one has neither of: three-vrm's toon shader takes another path for such a mesh. Its first part
+ * The avatar, its materials toon ones, with a normal map on every material and tangents on every
+ * mesh: three-vrm's toon shader takes another path for such a mesh. Its first part
  * is there twice, the second time drawn by a material that is not a toon one: the loader gives
  * both the same geometry, and that one needs its tangents.
  */
 export function withNormalMapAndTangents(vrm) {
-  const view = new DataView(vrm.buffer, vrm.byteOffset, vrm.byteLength);
-  const jsonLength = view.getUint32(12, true);
-  const json = JSON.parse(Buffer.from(vrm.subarray(20, 20 + jsonLength)).toString('utf8'));
-  const binLength = view.getUint32(20 + jsonLength, true);
-  const chunks = [Buffer.from(vrm.subarray(28 + jsonLength, 28 + jsonLength + binLength))];
-  let offset = binLength;
+  const { json, bin } = readGlb(withToonMaterials(vrm));
+  const chunks = [bin];
+  let offset = bin.length;
   for (const mesh of json.meshes) {
     for (const primitive of mesh.primitives) {
       const count = json.accessors[primitive.attributes.POSITION].count;
@@ -107,7 +149,6 @@ export function withNormalMapAndTangents(vrm) {
       offset += tangents.byteLength;
     }
   }
-  json.buffers[0].byteLength = offset;
   for (const properties of json.extensions.VRM.materialProperties) {
     properties.textureProperties = { ...properties.textureProperties, _BumpMap: properties.textureProperties?._MainTex ?? 0 };
     properties.keywordMap = { ...properties.keywordMap, _NORMALMAP: true };
@@ -118,18 +159,7 @@ export function withNormalMapAndTangents(vrm) {
   json.materials.push({ name: 'plain', pbrMetallicRoughness: {}, normalTexture: { index: 0 } });
   json.extensions.VRM.materialProperties.push({ name: 'plain', shader: 'VRM_USE_GLTFSHADER', renderQueue: 2000, floatProperties: {}, vectorProperties: {}, textureProperties: {}, keywordMap: {}, tagMap: {} });
   json.meshes[0].primitives.push({ ...first, attributes: { ...first.attributes }, material: json.materials.length - 1 });
-  let text = Buffer.from(JSON.stringify(json), 'utf8');
-  if (text.length % 4) text = Buffer.concat([text, Buffer.alloc(4 - (text.length % 4), ' ')]);
-  const header = Buffer.alloc(20);
-  header.write('glTF', 0, 'latin1');
-  header.writeUInt32LE(2, 4);
-  header.writeUInt32LE(28 + text.length + offset, 8);
-  header.writeUInt32LE(text.length, 12);
-  header.writeUInt32LE(0x4e4f534a, 16);
-  const bin = Buffer.alloc(8);
-  bin.writeUInt32LE(offset, 0);
-  bin.writeUInt32LE(0x004e4942, 4);
-  return new Uint8Array(Buffer.concat([header, text, bin, ...chunks]));
+  return writeGlb(json, chunks);
 }
 
 /** Bundles managers/puppeteer-manager.ts alone (no service, no engine) into `outFile`. */
@@ -545,6 +575,12 @@ async function main() {
       // Under a sky there is something in every direction: a side that was not drawn is black
       if (name === 'equirectangular') check('equirectangular: every side around the agent is drawn, with glass in the scene', seen.black < 0.02, `${(seen.black * 100).toFixed(1)}% of it is black`);
     }
+    // The same avatar with toon materials, in the visitor's place
+    const visitor = world.entities.players.get('visitor');
+    const toonUrl = 'https://world.invalid/assets/toon.vrm';
+    await manager.loadVRMBytes(withToonMaterials(file('avatars/avatar.vrm')), toonUrl);
+    visitor.avatarUrl = toonUrl;
+    await manager.capture(world, { kind: 'facing', direction: 'front' });
     const shaders = await page.evaluate(() => {
       let toon = 0;
       let glass = 0;
@@ -552,21 +588,21 @@ async function main() {
         if (!node.isMesh) return;
         // A toon mesh with an outline has two materials
         for (const material of [node.material].flat()) {
-          if (material.isMToonMaterial) toon++;
+          // The renderer gives a material its program when it first draws it
+          if (material.isMToonMaterial && window.renderer.properties.get(material).currentProgram) toon++;
           if (material.transmission > 0) glass++;
         }
       });
       return { toon, glass, programs: (window.renderer.info.programs ?? []).length };
     });
     check(
-      "every shader the snapshots drew with compiled, the avatar's toon material (under a hemisphere light) and the glass among them",
+      "every shader the snapshots drew with compiled, an avatar's toon material (under a hemisphere light) and the glass among them",
       shaderErrors.length === 0 && shaders.programs > 0 && shaders.toon > 0 && shaders.glass > 0,
       `${JSON.stringify(shaders)}${shaderErrors.length ? `; ${shaderErrors[0]}` : ''}`
     );
-    // The same avatar with a normal map and tangents, as many avatars have
+    // And with a normal map and tangents, as many avatars have
     const bumpyUrl = 'https://world.invalid/assets/normal-map.vrm';
     await manager.loadVRMBytes(withNormalMapAndTangents(file('avatars/avatar.vrm')), bumpyUrl);
-    const visitor = world.entities.players.get('visitor');
     visitor.avatarUrl = bumpyUrl;
     await manager.capture(world, { kind: 'facing', direction: 'front' });
     visitor.avatarUrl = VISITOR_AVATAR_URL;
@@ -579,7 +615,7 @@ async function main() {
           if (!node.isMesh) return;
           const toon = [node.material].flat().every((material) => material.isMToonMaterial);
           if (node.geometry.attributes.tangent) toon ? toonWithTangents++ : plainWithTangents++;
-          for (const material of [node.material].flat()) if (material.isMToonMaterial && material.normalMap) toonNormalMaps++;
+          for (const material of [node.material].flat()) if (material.isMToonMaterial && material.normalMap && window.renderer.properties.get(material).currentProgram) toonNormalMaps++;
         });
       }
       return { avatars: window.activeVRMInstances.length, toonNormalMaps, toonWithTangents, plainWithTangents };
@@ -600,12 +636,15 @@ async function main() {
         return found;
       })(),
       textured: (() => {
+        // The environment's own: neither the sky's nor the avatars'
+        const worn = new Set();
+        for (const instance of window.activeVRMInstances) instance.raw.scene.traverse((node) => worn.add(node));
         let count = 0;
-        window.scene.traverse((node) => node.isMesh && node.material.map && count++);
+        window.scene.traverse((node) => node.isMesh && !worn.has(node) && node.geometry.type !== 'SphereGeometry' && node.material.map?.image && count++);
         return count;
       })(),
     }));
-    check("the visitor's avatar is in the scene, and the sky and the environment have their textures back", drawn.avatars === 1 && drawn.skyHasTexture && drawn.textured >= 2, JSON.stringify(drawn));
+    check("the visitor's avatar is in the scene, and the sky and the environment have their textures back", drawn.avatars === 1 && drawn.skyHasTexture && drawn.textured >= 1, JSON.stringify(drawn));
     const loadedMemory = treeMemory(chromium.pid);
     console.log(`  info  Chromium's process tree with the bundled avatar, environment, HDR and snapshots taken: ${inGiB(loadedMemory)}; the largest the watchdog sampled during page calls so far: ${inGiB(manager.watchdog.peakSampleBytes)} (watchdog limit ${inGiB(manager.watchdog.limitBytes)})`);
     check('the bundled workload stays below three quarters of the watchdog limit', manager.watchdog.peakSampleBytes < 0.75 * manager.watchdog.limitBytes, `peak ${inGiB(manager.watchdog.peakSampleBytes)} of ${inGiB(manager.watchdog.limitBytes)}`);
