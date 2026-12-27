@@ -18,6 +18,6 @@ Coo is distributed under the GNU General Public License, version 3 only (`GPL-3.
 
 ## Avatar
 
-- `src/plugin-hyperfy/public/avatars/avatar.vrm` was made for Coo: "Coo" by dwebxr, licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), not under the GPL license above. The file's own VRM metadata says the same.
+- `src/plugin-hyperfy/public/avatars/avatar.vrm` was made for Coo: "Muse v4.6 Coo World" by dwebxr, adapted from the earlier "Coo" avatar by dwebxr, with a head generated with [TripoSR](https://huggingface.co/stabilityai/TripoSR). It is licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/), not under the GPL license above. The file's own VRM metadata says the same.
 
 Packages installed from npm keep their own licenses.

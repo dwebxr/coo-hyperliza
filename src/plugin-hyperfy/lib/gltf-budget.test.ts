@@ -523,6 +523,8 @@ describe('the bundled models load under their budgets', () => {
     const { meta } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))).extensions.VRM;
     expect(meta.allowedUserName).toBe('Everyone');
     expect(meta.licenseName).toBe('CC_BY');
+    expect(meta.violentUssageName).toBe('Disallow');
+    expect(meta.sexualUssageName).toBe('Disallow');
   });
 
   it('finds the upper chest in the avatar, which the emotes turn', () => {
@@ -536,8 +538,10 @@ describe('the bundled models load under their budgets', () => {
     const result = gltfCharge(new Uint8Array(readFileSync(path.join(root, file))), budget);
     expect(result).toHaveProperty('charge');
     if (!('charge' in result)) return;
-    expect(result.charge.bytes).toBeLessThan(budget.totalBytes / 10);
-    expect(result.charge.largest).toBeLessThan(budget.singleBytes / 10);
+    // The avatar holds its own pictures and 11 expressions, each charged at the size of the face mesh
+    const share = kind === 'avatar' ? 5 : 10;
+    expect(result.charge.bytes).toBeLessThan(budget.totalBytes / share);
+    expect(result.charge.largest).toBeLessThan(budget.singleBytes / share);
     expect(result.charge.work).toBeLessThan(MODEL_LIMITS.work / 1000);
   });
 });
