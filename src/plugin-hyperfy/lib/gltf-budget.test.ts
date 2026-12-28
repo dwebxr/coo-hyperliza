@@ -534,6 +534,211 @@ describe('the bundled models load under their budgets', () => {
     expect(humanoid.humanBones.map(({ bone }: { bone: string }) => bone)).toContain('upperChest');
   });
 
+  /**
+   * Every point that the expression moves: its place in metres, its way in millimetres (across, up, forward or back),
+   * and whether it is on the skin. The skin takes its picture straight from the front; the lids and the inside of the
+   * mouth have theirs elsewhere in it.
+   */
+  type Vector = [number, number, number];
+  const movedBy = (preset: string): { place: Vector; way: Vector; skin: boolean }[] => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const jsonLength = vrm.readUInt32LE(12);
+    const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
+    const start = (view: number, offset = 0): number => 20 + jsonLength + 8 + (bufferViews[view].byteOffset ?? 0) + offset;
+    const groups: { presetName: string; binds: { mesh: number; index: number; weight: number }[] }[] =
+      extensions.VRM.blendShapeMaster.blendShapeGroups;
+    const [bind] = groups.find(({ presetName }) => presetName === preset)!.binds;
+    const primitive = meshes[bind.mesh].primitives[0];
+    const position = accessors[primitive.attributes.POSITION];
+    const picture = accessors[primitive.attributes.TEXCOORD_0];
+    const { count, indices, values } = accessors[primitive.targets[bind.index].POSITION].sparse;
+    expect(indices.componentType).toBe(5123);
+    return Array.from({ length: count }, (_, i) => {
+      const point = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
+      const at = start(position.bufferView, position.byteOffset) + point * 12;
+      const across = vrm.readFloatLE(start(picture.bufferView, picture.byteOffset) + point * 8);
+      return {
+        place: [vrm.readFloatLE(at), vrm.readFloatLE(at + 4), vrm.readFloatLE(at + 8)],
+        way: [0, 4, 8].map(
+          (part) => vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + part) * 10 * bind.weight,
+        ) as Vector,
+        skin: Math.abs(across - (vrm.readFloatLE(at) + 0.1175) / 0.225) < 1e-4,
+      };
+    });
+  };
+
+  /** Every point drawn with this material: its place, whether it is on the skin of the face, and which bones hold it. */
+  const pointsOf = (material: string): { place: Vector; onSkin: boolean; held: Record<string, number> }[] => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const jsonLength = vrm.readUInt32LE(12);
+    const { meshes, materials, skins, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
+    const bones = new Map<number, string>(
+      extensions.VRM.humanoid.humanBones.map(({ bone, node }: { bone: string; node: number }) => [skins[0].joints.indexOf(node), bone]),
+    );
+    const { attributes } = (meshes as { primitives: { material: number; attributes: Record<string, number> }[] }[])
+      .flatMap(({ primitives }) => primitives)
+      .find((primitive) => materials[primitive.material].name === material)!;
+    const start = (name: string): number => {
+      const { bufferView, byteOffset = 0 } = accessors[attributes[name]];
+      return 20 + jsonLength + 8 + (bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
+    };
+    const [positions, pictures, joints, weights] = ['POSITION', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'].map(start);
+    expect(accessors[attributes.JOINTS_0].componentType).toBe(5123);
+    return Array.from({ length: accessors[attributes.POSITION].count }, (_, i) => {
+      const held: Record<string, number> = {};
+      for (const slot of [0, 1, 2, 3]) {
+        const weight = vrm.readFloatLE(weights + i * 16 + slot * 4);
+        const bone = bones.get(vrm.readUInt16LE(joints + i * 8 + slot * 2))!;
+        if (weight > 0) held[bone] = (held[bone] ?? 0) + weight;
+      }
+      const place = [0, 4, 8].map((part) => vrm.readFloatLE(positions + i * 12 + part)) as Vector;
+      return { place, held, onSkin: Math.abs(vrm.readFloatLE(pictures + i * 8) - (place[0] + 0.1175) / 0.225) < 1e-4 };
+    });
+  };
+
+  /** The pairs of points that a triangle of this material joins. */
+  const edgesOf = (material: string): [number, number][] => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const jsonLength = vrm.readUInt32LE(12);
+    const { meshes, materials, accessors, bufferViews } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
+    const { indices } = (meshes as { primitives: { material: number; indices: number }[] }[])
+      .flatMap(({ primitives }) => primitives)
+      .find((primitive) => materials[primitive.material].name === material)!;
+    const { bufferView, byteOffset = 0, componentType, count } = accessors[indices];
+    expect(componentType).toBe(5123);
+    const start = 20 + jsonLength + 8 + (bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
+    const corner = (i: number): number => vrm.readUInt16LE(start + i * 2);
+    return Array.from({ length: count }, (_, i) => [corner(i), corner(i % 3 === 2 ? i - 2 : i + 1)]);
+  };
+
+  /** The triangles of the skin and of the eyelids with these expressions at their full strength together. */
+  const faceIn = (presets: string[]): { skin: [Vector, Vector, Vector][]; lids: [Vector, Vector, Vector][] } => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const jsonLength = vrm.readUInt32LE(12);
+    const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
+    const start = (view: number, offset = 0): number => 20 + jsonLength + 8 + (bufferViews[view].byteOffset ?? 0) + offset;
+    const points = pointsOf('Muse_Face');
+    const lid = new Set<number>();
+    const primitive = meshes[1].primitives[0];
+    for (const preset of presets) {
+      const group = extensions.VRM.blendShapeMaster.blendShapeGroups.find(({ presetName }: { presetName: string }) => presetName === preset);
+      for (const { mesh, index, weight } of group.binds) {
+        expect(mesh).toBe(1);
+        const { count, indices, values } = accessors[primitive.targets[index].POSITION].sparse;
+        for (let i = 0; i < count; i++) {
+          const point = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
+          if (preset.startsWith('blink') && !points[point].onSkin) lid.add(point);
+          points[point].place = points[point].place.map(
+            (metres, axis) => metres + (vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + axis * 4) * weight) / 100,
+          ) as Vector;
+        }
+      }
+    }
+    const index = accessors[primitive.indices];
+    expect(index.componentType).toBe(5123);
+    const skin: [Vector, Vector, Vector][] = [];
+    const lids: [Vector, Vector, Vector][] = [];
+    for (let i = 0; i < index.count; i += 3) {
+      const corners = [0, 1, 2].map((corner) => vrm.readUInt16LE(start(index.bufferView, index.byteOffset) + (i + corner) * 2));
+      const triangle = corners.map((corner) => points[corner].place) as [Vector, Vector, Vector];
+      if (corners.every((corner) => lid.has(corner))) lids.push(triangle);
+      else if (corners.every((corner) => points[corner].onSkin)) skin.push(triangle);
+    }
+    return { skin, lids };
+  };
+
+  it('finds an angry face in the avatar that moves its brows, lids and mouth enough to be seen', () => {
+    const moved = movedBy('angry');
+    const average = (sign: number, [near, far]: number[], [low, high]: number[]): number => {
+      const ups = moved
+        .filter(({ place: [side, height] }) => side * sign > near && side * sign < far && height > low && height < high)
+        .map(({ way: [, up] }) => up);
+      expect(ups.length).toBeGreaterThan(10);
+      return ups.reduce((sum, up) => sum + up, 0) / ups.length;
+    };
+    for (const sign of [-1, 1]) {
+      expect(average(sign, [0.016, 0.028], [0.882, 0.89])).toBeLessThan(-5); // inner end of the brow
+      expect(average(sign, [0.02, 0.05], [0.864, 0.872])).toBeLessThan(-1); // upper lid
+      expect(average(sign, [0.02, 0.028], [0.788, 0.796])).toBeLessThan(-3); // corner of the mouth
+    }
+    expect(average(-1, [0.058, 0.068], [0.882, 0.892])).toBeGreaterThan(2); // outer end of the brow that no hair covers
+  });
+
+  it.each([['a', 9], ['i', 4], ['u', 4.5], ['e', 6], ['o', 8]])('finds lips in the avatar that part for "%s", by %d mm or more', (preset, gap) => {
+    // The lips are two edges of the skin on the same line: points in one place that go apart
+    const edges = new Map<string, { skin: Vector[]; inside: Vector[] }>();
+    for (const { place, way, skin } of movedBy(preset)) {
+      const edge = edges.get(place.join()) ?? { skin: [], inside: [] };
+      edge[skin ? 'skin' : 'inside'].push(way);
+      edges.set(place.join(), edge);
+    }
+    const apart = (one: Vector[], other: Vector[]): number[] => one.flatMap((a) => other.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
+    const lips = [...edges.values()].filter(({ skin }) => Math.max(...apart(skin, skin)) > 0.01);
+    const gaps = lips.map(({ skin }) => Math.max(...skin.map(([, up]) => up)) - Math.min(...skin.map(([, up]) => up)));
+    expect(Math.max(...gaps)).toBeGreaterThanOrEqual(gap);
+    expect(gaps.filter((mm) => mm > gap / 2).length).toBeGreaterThan(10);
+    // The inside of the mouth hangs on both lips, so that nothing shows between them
+    for (const { skin, inside } of lips) {
+      for (const lip of skin) expect(Math.min(...apart([lip], inside))).toBeLessThan(0.01);
+    }
+  });
+
+  it.each([['blink_l', -1], ['blink_r', 1]])('finds an upper lid in the avatar that comes down over the whole of that one eye for "%s"', (preset, sign) => {
+    const lid = movedBy(preset).filter(({ skin }) => !skin);
+    expect(lid.every(({ place: [side] }) => side * sign > 0)).toBe(true);
+    expect(lid.filter(({ way: [, up] }) => up < -30).length).toBeGreaterThan(10);
+  });
+
+  it.each(['blink', 'blink_l+blink_r', 'blink+angry', 'blink+joy', 'blink+sorrow', 'blink+fun'])('finds lids in the avatar that cover both eyes when shut, with %s', (presets) => {
+    const face = faceIn(presets.split('+'));
+    // Straight from the front: how far forward (minus) the lids and the skin are at a spot, by the triangles over it
+    // that face the viewer. The others are not drawn.
+    const front = (triangles: [Vector, Vector, Vector][], x: number, y: number): number => {
+      let depth = Infinity;
+      for (const [a, b, c] of triangles) {
+        const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if (area >= 0) continue;
+        const v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
+        const w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
+        if (v >= 0 && w >= 0 && v + w <= 1) depth = Math.min(depth, a[2] + v * (b[2] - a[2]) + w * (c[2] - a[2]));
+      }
+      return depth;
+    };
+    for (const sign of [-1, 1]) {
+      for (let across = 0.03; across <= 0.05; across += 0.004) {
+        // The eye reaches lower in its middle than at its corners
+        for (let up = across > 0.033 && across < 0.047 ? 0.842 : 0.847; up <= 0.86; up += 0.0025) {
+          const ahead = (front(face.skin, sign * across, up) - front(face.lids, sign * across, up)) * 1000;
+          expect(ahead, `mm at ${sign * across}, ${up}`).toBeGreaterThan(0.1);
+          expect(ahead, `mm at ${sign * across}, ${up}`).toBeLessThan(6);
+        }
+      }
+    }
+  });
+
+  it('finds hair in the avatar whose ends beside each shoulder give way to a raised arm, and that is held by the head', () => {
+    const hair = pointsOf('Muse_Hair');
+    for (const arm of ['leftUpperArm', 'rightUpperArm']) {
+      const ends = hair.filter(({ held }) => (held[arm] ?? 0) > 0.05);
+      expect(ends.filter(({ held }) => held[arm] > 0.15).length).toBeGreaterThan(1000);
+      // Each arm has the hair on its own side only: the avatar looks towards minus, so its left is at minus too
+      expect(ends.every(({ place: [side] }) => side * (arm === 'leftUpperArm' ? -1 : 1) > 0)).toBe(true);
+    }
+    for (const { held } of hair) expect((held.head ?? 0) + (held.neck ?? 0)).toBeGreaterThan(0.75);
+  });
+
+  it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
+    const hair = pointsOf('Muse_Hair');
+    for (const [one, other] of edgesOf('Muse_Hair')) {
+      const [a, b] = [hair[one], hair[other]];
+      const apart = Math.hypot(...a.place.map((metres, axis) => metres - b.place[axis]));
+      for (const bone of ['neck', 'leftUpperArm', 'rightUpperArm']) {
+        const change = Math.abs((a.held[bone] ?? 0) - (b.held[bone] ?? 0));
+        if (change > 0.0005 + apart * 4.5) expect.fail(`${bone} lets go by ${change} within ${apart * 1000} mm at ${a.place}`);
+      }
+    }
+  });
+
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
     const budget = modelBudget(kind);
     const result = gltfCharge(new Uint8Array(readFileSync(path.join(root, file))), budget);
