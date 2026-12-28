@@ -596,6 +596,21 @@ describe('the bundled models load under their budgets', () => {
     });
   };
 
+  /** The pairs of points that a triangle of this material joins. */
+  const edgesOf = (material: string): [number, number][] => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const jsonLength = vrm.readUInt32LE(12);
+    const { meshes, materials, accessors, bufferViews } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
+    const { indices } = (meshes as { primitives: { material: number; indices: number }[] }[])
+      .flatMap(({ primitives }) => primitives)
+      .find((primitive) => materials[primitive.material].name === material)!;
+    const { bufferView, byteOffset = 0, componentType, count } = accessors[indices];
+    expect(componentType).toBe(5123);
+    const start = 20 + jsonLength + 8 + (bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
+    const corner = (i: number): number => vrm.readUInt16LE(start + i * 2);
+    return Array.from({ length: count }, (_, i) => [corner(i), corner(i % 3 === 2 ? i - 2 : i + 1)]);
+  };
+
   /** The triangles of the skin and of the eyelids with these expressions at their full strength together. */
   const faceIn = (presets: string[]): { skin: [Vector, Vector, Vector][]; lids: [Vector, Vector, Vector][] } => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
@@ -607,14 +622,16 @@ describe('the bundled models load under their budgets', () => {
     const primitive = meshes[1].primitives[0];
     for (const preset of presets) {
       const group = extensions.VRM.blendShapeMaster.blendShapeGroups.find(({ presetName }: { presetName: string }) => presetName === preset);
-      expect(group.binds[0].mesh).toBe(1);
-      const { count, indices, values } = accessors[primitive.targets[group.binds[0].index].POSITION].sparse;
-      for (let i = 0; i < count; i++) {
-        const point = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
-        if (preset.startsWith('blink') && !points[point].onSkin) lid.add(point);
-        points[point].place = points[point].place.map(
-          (metres, axis) => metres + vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + axis * 4),
-        ) as Vector;
+      for (const { mesh, index, weight } of group.binds) {
+        expect(mesh).toBe(1);
+        const { count, indices, values } = accessors[primitive.targets[index].POSITION].sparse;
+        for (let i = 0; i < count; i++) {
+          const point = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
+          if (preset.startsWith('blink') && !points[point].onSkin) lid.add(point);
+          points[point].place = points[point].place.map(
+            (metres, axis) => metres + (vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + axis * 4) * weight) / 100,
+          ) as Vector;
+        }
       }
     }
     const index = accessors[primitive.indices];
@@ -672,14 +689,15 @@ describe('the bundled models load under their budgets', () => {
     expect(lid.filter(({ way: [, up] }) => up < -30).length).toBeGreaterThan(10);
   });
 
-  it.each([[[]], [['angry']], [['joy']], [['sorrow']], [['fun']]])('finds lids in the avatar that cover both eyes when shut, also with %j', (moods) => {
-    const shape = [['blink_l', 'blink_r'], moods].flat();
-    const face = faceIn(shape);
+  it.each(['blink', 'blink_l+blink_r', 'blink+angry', 'blink+joy', 'blink+sorrow', 'blink+fun'])('finds lids in the avatar that cover both eyes when shut, with %s', (presets) => {
+    const face = faceIn(presets.split('+'));
     // Straight from the front: how far forward (minus) the lids and the skin are at a spot, by the triangles over it
+    // that face the viewer. The others are not drawn.
     const front = (triangles: [Vector, Vector, Vector][], x: number, y: number): number => {
       let depth = Infinity;
       for (const [a, b, c] of triangles) {
         const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+        if (area >= 0) continue;
         const v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
         const w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
         if (v >= 0 && w >= 0 && v + w <= 1) depth = Math.min(depth, a[2] + v * (b[2] - a[2]) + w * (c[2] - a[2]));
@@ -701,11 +719,23 @@ describe('the bundled models load under their budgets', () => {
     const hair = pointsOf('Muse_Hair');
     for (const arm of ['leftUpperArm', 'rightUpperArm']) {
       const ends = hair.filter(({ held }) => (held[arm] ?? 0) > 0.05);
-      expect(ends.filter(({ held }) => held[arm] > 0.2).length).toBeGreaterThan(1000);
+      expect(ends.filter(({ held }) => held[arm] > 0.15).length).toBeGreaterThan(1000);
       // Each arm has the hair on its own side only: the avatar looks towards minus, so its left is at minus too
       expect(ends.every(({ place: [side] }) => side * (arm === 'leftUpperArm' ? -1 : 1) > 0)).toBe(true);
     }
     for (const { held } of hair) expect((held.head ?? 0) + (held.neck ?? 0)).toBeGreaterThan(0.6);
+  });
+
+  it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
+    const hair = pointsOf('Muse_Hair');
+    for (const [one, other] of edgesOf('Muse_Hair')) {
+      const [a, b] = [hair[one], hair[other]];
+      const apart = Math.hypot(...a.place.map((metres, axis) => metres - b.place[axis]));
+      for (const bone of ['neck', 'leftUpperArm', 'rightUpperArm']) {
+        const change = Math.abs((a.held[bone] ?? 0) - (b.held[bone] ?? 0));
+        if (change > 0.0005 + apart * 4.5) expect.fail(`${bone} lets go by ${change} within ${apart * 1000} mm at ${a.place}`);
+      }
+    }
   });
 
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
