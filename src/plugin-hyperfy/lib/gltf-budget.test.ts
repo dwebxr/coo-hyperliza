@@ -534,8 +534,12 @@ describe('the bundled models load under their budgets', () => {
     expect(humanoid.humanBones.map(({ bone }: { bone: string }) => bone)).toContain('upperChest');
   });
 
-  /** Every point that the expression moves: its place in metres, and how far up it goes in millimetres (down is below zero). */
-  const movedBy = (preset: string): { place: [number, number, number]; up: number }[] => {
+  /**
+   * Every point that the expression moves: its place in metres, how far up it goes in millimetres (down is below zero),
+   * and whether it is on the skin. The skin takes its picture straight from the front; the lids and the inside of the
+   * mouth have theirs elsewhere in it.
+   */
+  const movedBy = (preset: string): { place: [number, number, number]; up: number; skin: boolean }[] => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const jsonLength = vrm.readUInt32LE(12);
     const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
@@ -545,13 +549,17 @@ describe('the bundled models load under their budgets', () => {
     const [bind] = groups.find(({ presetName }) => presetName === preset)!.binds;
     const primitive = meshes[bind.mesh].primitives[0];
     const position = accessors[primitive.attributes.POSITION];
+    const picture = accessors[primitive.attributes.TEXCOORD_0];
     const { count, indices, values } = accessors[primitive.targets[bind.index].POSITION].sparse;
     expect(indices.componentType).toBe(5123);
     return Array.from({ length: count }, (_, i) => {
-      const at = start(position.bufferView, position.byteOffset) + vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2) * 12;
+      const point = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
+      const at = start(position.bufferView, position.byteOffset) + point * 12;
+      const across = vrm.readFloatLE(start(picture.bufferView, picture.byteOffset) + point * 8);
       return {
         place: [vrm.readFloatLE(at), vrm.readFloatLE(at + 4), vrm.readFloatLE(at + 8)],
         up: vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + 4) * 10 * bind.weight,
+        skin: Math.abs(across - (vrm.readFloatLE(at) + 0.1175) / 0.225) < 1e-4,
       };
     });
   };
@@ -574,12 +582,26 @@ describe('the bundled models load under their budgets', () => {
   });
 
   it.each([['a', 9], ['i', 4], ['u', 4.5], ['e', 6], ['o', 8]])('finds lips in the avatar that part for "%s", by %d mm or more', (preset, gap) => {
-    // The lips are two edges on the same line: points in one place that go apart
-    const edges = new Map<string, number[]>();
-    for (const { place, up } of movedBy(preset)) edges.set(place.join(), [...(edges.get(place.join()) ?? []), up]);
-    const gaps = [...edges.values()].map((ups) => Math.max(...ups) - Math.min(...ups));
+    // The lips are two edges of the skin on the same line: points in one place that go apart
+    const edges = new Map<string, { skin: number[]; inside: number[] }>();
+    for (const { place, up, skin } of movedBy(preset)) {
+      const edge = edges.get(place.join()) ?? { skin: [], inside: [] };
+      edge[skin ? 'skin' : 'inside'].push(up);
+      edges.set(place.join(), edge);
+    }
+    const lips = [...edges.values()].filter(({ skin }) => skin.length > 1 && Math.max(...skin) - Math.min(...skin) > 0.01);
+    const gaps = lips.map(({ skin }) => Math.max(...skin) - Math.min(...skin));
     expect(Math.max(...gaps)).toBeGreaterThanOrEqual(gap);
     expect(gaps.filter((mm) => mm > gap / 2).length).toBeGreaterThan(10);
+    // The inside of the mouth hangs on both lips, so that nothing shows between them
+    for (const { skin, inside } of lips) {
+      for (const up of skin) expect(Math.min(...inside.map((other) => Math.abs(other - up)))).toBeLessThan(0.01);
+    }
+  });
+
+  it.each(['blink_l', 'blink_r'])('finds an upper lid in the avatar that comes down over the whole eye for "%s"', (preset) => {
+    const lid = movedBy(preset).filter(({ skin }) => !skin);
+    expect(lid.filter(({ up }) => up < -20).length).toBeGreaterThan(10);
   });
 
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
