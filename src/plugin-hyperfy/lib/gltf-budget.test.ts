@@ -534,15 +534,40 @@ describe('the bundled models load under their budgets', () => {
     expect(humanoid.humanBones.map(({ bone }: { bone: string }) => bone)).toContain('upperChest');
   });
 
-  it('finds an angry face in the avatar that moves its brows and mouth enough to be seen', () => {
+  it('finds an angry face in the avatar that moves its brows, lids and mouth enough to be seen', () => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
-    const { meshes, accessors, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12)));
+    const jsonLength = vrm.readUInt32LE(12);
+    const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
+    const start = (view: number, offset = 0): number => 20 + jsonLength + 8 + (bufferViews[view].byteOffset ?? 0) + offset;
     const groups: { presetName: string; binds: { mesh: number; index: number }[] }[] = extensions.VRM.blendShapeMaster.blendShapeGroups;
     const [bind] = groups.find(({ presetName }) => presetName === 'angry')!.binds;
-    const { min, max } = accessors[meshes[bind.mesh].primitives[0].targets[bind.index].POSITION];
-    // In metres: down (the inner ends of the brows, the corners of the mouth) and up (the outer ends)
-    expect(min[1]).toBeLessThan(-0.006);
-    expect(max[1]).toBeGreaterThan(0.003);
+    const primitive = meshes[bind.mesh].primitives[0];
+    const position = accessors[primitive.attributes.POSITION];
+    const { count, indices, values } = accessors[primitive.targets[bind.index].POSITION].sparse;
+    expect(indices.componentType).toBe(5123);
+    // Millimetres up (or down, below zero) of every moved point, with its place on the face in metres
+    const moved = Array.from({ length: count }, (_, i) => {
+      const vertex = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
+      const at = start(position.bufferView, position.byteOffset) + vertex * 12;
+      return {
+        side: vrm.readFloatLE(at),
+        height: vrm.readFloatLE(at + 4),
+        up: vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + 4) * 1000,
+      };
+    });
+    const average = (sign: number, [near, far]: number[], [low, high]: number[]): number => {
+      const ups = moved
+        .filter(({ side, height }) => side * sign > near && side * sign < far && height > low && height < high)
+        .map(({ up }) => up);
+      expect(ups.length).toBeGreaterThan(10);
+      return ups.reduce((sum, up) => sum + up, 0) / ups.length;
+    };
+    for (const sign of [-1, 1]) {
+      expect(average(sign, [0.016, 0.028], [0.882, 0.89])).toBeLessThan(-5); // inner end of the brow
+      expect(average(sign, [0.02, 0.05], [0.864, 0.872])).toBeLessThan(-1); // upper lid
+      expect(average(sign, [0.02, 0.028], [0.788, 0.796])).toBeLessThan(-3); // corner of the mouth
+    }
+    expect(average(-1, [0.058, 0.068], [0.882, 0.892])).toBeGreaterThan(2); // outer end of the brow that no hair covers
   });
 
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
