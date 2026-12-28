@@ -534,6 +534,17 @@ describe('the bundled models load under their budgets', () => {
     expect(humanoid.humanBones.map(({ bone }: { bone: string }) => bone)).toContain('upperChest');
   });
 
+  it('finds an angry face in the avatar that moves its brows and mouth enough to be seen', () => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const { meshes, accessors, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12)));
+    const groups: { presetName: string; binds: { mesh: number; index: number }[] }[] = extensions.VRM.blendShapeMaster.blendShapeGroups;
+    const [bind] = groups.find(({ presetName }) => presetName === 'angry')!.binds;
+    const { min, max } = accessors[meshes[bind.mesh].primitives[0].targets[bind.index].POSITION];
+    // In metres: down (the inner ends of the brows, the corners of the mouth) and up (the outer ends)
+    expect(min[1]).toBeLessThan(-0.006);
+    expect(max[1]).toBeGreaterThan(0.003);
+  });
+
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
     const budget = modelBudget(kind);
     const result = gltfCharge(new Uint8Array(readFileSync(path.join(root, file))), budget);
