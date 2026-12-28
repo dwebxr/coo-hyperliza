@@ -706,7 +706,8 @@ describe('the bundled models load under their budgets', () => {
     };
     for (const sign of [-1, 1]) {
       for (let across = 0.03; across <= 0.05; across += 0.004) {
-        for (let up = 0.847; up <= 0.86; up += 0.003) {
+        // The eye reaches lower in its middle than at its corners
+        for (let up = across > 0.033 && across < 0.047 ? 0.842 : 0.847; up <= 0.86; up += 0.0025) {
           const ahead = (front(face.skin, sign * across, up) - front(face.lids, sign * across, up)) * 1000;
           expect(ahead, `mm at ${sign * across}, ${up}`).toBeGreaterThan(0.1);
           expect(ahead, `mm at ${sign * across}, ${up}`).toBeLessThan(6);
@@ -723,7 +724,7 @@ describe('the bundled models load under their budgets', () => {
       // Each arm has the hair on its own side only: the avatar looks towards minus, so its left is at minus too
       expect(ends.every(({ place: [side] }) => side * (arm === 'leftUpperArm' ? -1 : 1) > 0)).toBe(true);
     }
-    for (const { held } of hair) expect((held.head ?? 0) + (held.neck ?? 0)).toBeGreaterThan(0.6);
+    for (const { held } of hair) expect((held.head ?? 0) + (held.neck ?? 0)).toBeGreaterThan(0.75);
   });
 
   it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
