@@ -535,11 +535,12 @@ describe('the bundled models load under their budgets', () => {
   });
 
   /**
-   * Every point that the expression moves: its place in metres, how far up it goes in millimetres (down is below zero),
+   * Every point that the expression moves: its place in metres, its way in millimetres (across, up, forward or back),
    * and whether it is on the skin. The skin takes its picture straight from the front; the lids and the inside of the
    * mouth have theirs elsewhere in it.
    */
-  const movedBy = (preset: string): { place: [number, number, number]; up: number; skin: boolean }[] => {
+  type Vector = [number, number, number];
+  const movedBy = (preset: string): { place: Vector; way: Vector; skin: boolean }[] => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const jsonLength = vrm.readUInt32LE(12);
     const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
@@ -558,7 +559,9 @@ describe('the bundled models load under their budgets', () => {
       const across = vrm.readFloatLE(start(picture.bufferView, picture.byteOffset) + point * 8);
       return {
         place: [vrm.readFloatLE(at), vrm.readFloatLE(at + 4), vrm.readFloatLE(at + 8)],
-        up: vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + 4) * 10 * bind.weight,
+        way: [0, 4, 8].map(
+          (part) => vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + part) * 10 * bind.weight,
+        ) as Vector,
         skin: Math.abs(across - (vrm.readFloatLE(at) + 0.1175) / 0.225) < 1e-4,
       };
     });
@@ -569,7 +572,7 @@ describe('the bundled models load under their budgets', () => {
     const average = (sign: number, [near, far]: number[], [low, high]: number[]): number => {
       const ups = moved
         .filter(({ place: [side, height] }) => side * sign > near && side * sign < far && height > low && height < high)
-        .map(({ up }) => up);
+        .map(({ way: [, up] }) => up);
       expect(ups.length).toBeGreaterThan(10);
       return ups.reduce((sum, up) => sum + up, 0) / ups.length;
     };
@@ -583,25 +586,27 @@ describe('the bundled models load under their budgets', () => {
 
   it.each([['a', 9], ['i', 4], ['u', 4.5], ['e', 6], ['o', 8]])('finds lips in the avatar that part for "%s", by %d mm or more', (preset, gap) => {
     // The lips are two edges of the skin on the same line: points in one place that go apart
-    const edges = new Map<string, { skin: number[]; inside: number[] }>();
-    for (const { place, up, skin } of movedBy(preset)) {
+    const edges = new Map<string, { skin: Vector[]; inside: Vector[] }>();
+    for (const { place, way, skin } of movedBy(preset)) {
       const edge = edges.get(place.join()) ?? { skin: [], inside: [] };
-      edge[skin ? 'skin' : 'inside'].push(up);
+      edge[skin ? 'skin' : 'inside'].push(way);
       edges.set(place.join(), edge);
     }
-    const lips = [...edges.values()].filter(({ skin }) => skin.length > 1 && Math.max(...skin) - Math.min(...skin) > 0.01);
-    const gaps = lips.map(({ skin }) => Math.max(...skin) - Math.min(...skin));
+    const apart = (one: Vector[], other: Vector[]): number[] => one.flatMap((a) => other.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
+    const lips = [...edges.values()].filter(({ skin }) => Math.max(...apart(skin, skin)) > 0.01);
+    const gaps = lips.map(({ skin }) => Math.max(...skin.map(([, up]) => up)) - Math.min(...skin.map(([, up]) => up)));
     expect(Math.max(...gaps)).toBeGreaterThanOrEqual(gap);
     expect(gaps.filter((mm) => mm > gap / 2).length).toBeGreaterThan(10);
     // The inside of the mouth hangs on both lips, so that nothing shows between them
     for (const { skin, inside } of lips) {
-      for (const up of skin) expect(Math.min(...inside.map((other) => Math.abs(other - up)))).toBeLessThan(0.01);
+      for (const lip of skin) expect(Math.min(...apart([lip], inside))).toBeLessThan(0.01);
     }
   });
 
-  it.each(['blink_l', 'blink_r'])('finds an upper lid in the avatar that comes down over the whole eye for "%s"', (preset) => {
+  it.each([['blink_l', -1], ['blink_r', 1]])('finds an upper lid in the avatar that comes down over the whole of that one eye for "%s"', (preset, sign) => {
     const lid = movedBy(preset).filter(({ skin }) => !skin);
-    expect(lid.filter(({ up }) => up < -20).length).toBeGreaterThan(10);
+    expect(lid.every(({ place: [side] }) => side * sign > 0)).toBe(true);
+    expect(lid.filter(({ way: [, up] }) => up < -30).length).toBeGreaterThan(10);
   });
 
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
