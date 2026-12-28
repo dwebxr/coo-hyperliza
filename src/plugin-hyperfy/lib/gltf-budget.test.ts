@@ -534,30 +534,33 @@ describe('the bundled models load under their budgets', () => {
     expect(humanoid.humanBones.map(({ bone }: { bone: string }) => bone)).toContain('upperChest');
   });
 
-  it('finds an angry face in the avatar that moves its brows, lids and mouth enough to be seen', () => {
+  /** Every point that the expression moves: its place in metres, and how far up it goes in millimetres (down is below zero). */
+  const movedBy = (preset: string): { place: [number, number, number]; up: number }[] => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const jsonLength = vrm.readUInt32LE(12);
     const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
     const start = (view: number, offset = 0): number => 20 + jsonLength + 8 + (bufferViews[view].byteOffset ?? 0) + offset;
-    const groups: { presetName: string; binds: { mesh: number; index: number }[] }[] = extensions.VRM.blendShapeMaster.blendShapeGroups;
-    const [bind] = groups.find(({ presetName }) => presetName === 'angry')!.binds;
+    const groups: { presetName: string; binds: { mesh: number; index: number; weight: number }[] }[] =
+      extensions.VRM.blendShapeMaster.blendShapeGroups;
+    const [bind] = groups.find(({ presetName }) => presetName === preset)!.binds;
     const primitive = meshes[bind.mesh].primitives[0];
     const position = accessors[primitive.attributes.POSITION];
     const { count, indices, values } = accessors[primitive.targets[bind.index].POSITION].sparse;
     expect(indices.componentType).toBe(5123);
-    // Millimetres up (or down, below zero) of every moved point, with its place on the face in metres
-    const moved = Array.from({ length: count }, (_, i) => {
-      const vertex = vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2);
-      const at = start(position.bufferView, position.byteOffset) + vertex * 12;
+    return Array.from({ length: count }, (_, i) => {
+      const at = start(position.bufferView, position.byteOffset) + vrm.readUInt16LE(start(indices.bufferView, indices.byteOffset) + i * 2) * 12;
       return {
-        side: vrm.readFloatLE(at),
-        height: vrm.readFloatLE(at + 4),
-        up: vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + 4) * 1000,
+        place: [vrm.readFloatLE(at), vrm.readFloatLE(at + 4), vrm.readFloatLE(at + 8)],
+        up: vrm.readFloatLE(start(values.bufferView, values.byteOffset) + i * 12 + 4) * 10 * bind.weight,
       };
     });
+  };
+
+  it('finds an angry face in the avatar that moves its brows, lids and mouth enough to be seen', () => {
+    const moved = movedBy('angry');
     const average = (sign: number, [near, far]: number[], [low, high]: number[]): number => {
       const ups = moved
-        .filter(({ side, height }) => side * sign > near && side * sign < far && height > low && height < high)
+        .filter(({ place: [side, height] }) => side * sign > near && side * sign < far && height > low && height < high)
         .map(({ up }) => up);
       expect(ups.length).toBeGreaterThan(10);
       return ups.reduce((sum, up) => sum + up, 0) / ups.length;
@@ -568,6 +571,15 @@ describe('the bundled models load under their budgets', () => {
       expect(average(sign, [0.02, 0.028], [0.788, 0.796])).toBeLessThan(-3); // corner of the mouth
     }
     expect(average(-1, [0.058, 0.068], [0.882, 0.892])).toBeGreaterThan(2); // outer end of the brow that no hair covers
+  });
+
+  it.each([['a', 9], ['i', 4], ['u', 4.5], ['e', 6], ['o', 8]])('finds lips in the avatar that part for "%s", by %d mm or more', (preset, gap) => {
+    // The lips are two edges on the same line: points in one place that go apart
+    const edges = new Map<string, number[]>();
+    for (const { place, up } of movedBy(preset)) edges.set(place.join(), [...(edges.get(place.join()) ?? []), up]);
+    const gaps = [...edges.values()].map((ups) => Math.max(...ups) - Math.min(...ups));
+    expect(Math.max(...gaps)).toBeGreaterThanOrEqual(gap);
+    expect(gaps.filter((mm) => mm > gap / 2).length).toBeGreaterThan(10);
   });
 
   it.each(bundled)('%s (as %s) is charged well under its limits', (file, kind) => {
