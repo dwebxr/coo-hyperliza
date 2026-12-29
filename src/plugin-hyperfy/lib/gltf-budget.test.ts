@@ -759,7 +759,7 @@ describe('the bundled models load under their budgets', () => {
     const [still, talking] = [faceIn([]).skin, faceIn(presets.split('+')).skin];
     const end = chinEnd(still);
     const chin = still.flatMap((triangle, i) =>
-      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > end + 0.0085 && height < 0.788) && seen(triangle) > 0 ? [i] : [],
+      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > end + 0.00825 && height < 0.78815) && seen(triangle) > 0 ? [i] : [],
     );
     expect(chin.length).toBeGreaterThan(50);
     for (const i of chin) expect(seen(talking[i]), `mm² at ${still[i][0]}`).toBeGreaterThan(-0.05);
@@ -810,6 +810,32 @@ describe('the bundled models load under their budgets', () => {
       expect(ends.every(({ place: [side] }) => side * (arm === 'leftUpperArm' ? -1 : 1) > 0)).toBe(true);
     }
     for (const { held } of hair) expect((held.head ?? 0) + (held.neck ?? 0)).toBeGreaterThan(0.75);
+  });
+
+  it('finds hair in the avatar that is made of many single locks with ends of their own, and not of one shell', () => {
+    const hair = pointsOf('Muse_Hair');
+    // Points in the same place are one point here: the picture cuts the surface into parts that the eye does not see
+    const at = hair.map(({ place }) => place.map((metres) => Math.round(metres * 1e5)).join());
+    const heads = new Map(at.map((spot) => [spot, spot]));
+    const headOf = (spot: string): string => {
+      let head = spot;
+      while (heads.get(head) !== head) head = heads.get(head)!;
+      heads.set(spot, head);
+      return head;
+    };
+    for (const [one, other] of edgesOf('Muse_Hair')) heads.set(headOf(at[one]), headOf(at[other]));
+    const pieces = new Map<string, number[]>();
+    hair.forEach(({ place: [, height] }, i) => {
+      const heights = pieces.get(headOf(at[i])) ?? [];
+      heights.push(height);
+      pieces.set(headOf(at[i]), heights);
+    });
+    const [lowest, highest] = [Math.min, Math.max].map((most) => (heights: number[]) => heights.reduce((a, b) => most(a, b)));
+    // The two ears stand higher than any lock ends
+    const locks = [...pieces.values()].filter((heights) => highest(heights) - lowest(heights) > 0.08 && lowest(heights) < 0.85);
+    expect(locks.length).toBeGreaterThan(30);
+    const ends = locks.map(lowest).sort((a, b) => a - b);
+    expect(ends[Math.floor(ends.length * 0.9)] - ends[Math.floor(ends.length * 0.1)]).toBeGreaterThan(0.01);
   });
 
   it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
