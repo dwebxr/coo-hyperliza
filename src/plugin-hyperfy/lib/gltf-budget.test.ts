@@ -707,6 +707,17 @@ describe('the bundled models load under their budgets', () => {
     }
   });
 
+  it.each(['a', 'i', 'u', 'e', 'o', 'a+angry', 'o+angry', 'a+joy'])('finds a chin in the avatar that goes along with the lower lip for %s, so that its skin does not fold', (presets) => {
+    // Seen from the front: how much of the picture a triangle takes, in square millimetres; less than nothing once it is turned over
+    const seen = ([a, b, c]: [Vector, Vector, Vector]): number => ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) * 5e5;
+    const [still, talking] = [faceIn([]).skin, faceIn(presets.split('+')).skin];
+    const chin = still.flatMap((triangle, i) =>
+      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > 0.762 && height < 0.786) && seen(triangle) > 0 ? [i] : [],
+    );
+    expect(chin.length).toBeGreaterThan(50);
+    for (const i of chin) expect(seen(talking[i]), `mm² at ${still[i][0]}`).toBeGreaterThan(-0.05);
+  });
+
   it.each([['blink_l', -1], ['blink_r', 1]])('finds an upper lid in the avatar that comes down over the whole of that one eye for "%s"', (preset, sign) => {
     const lid = movedBy(preset).filter(({ skin }) => !skin);
     expect(lid.every(({ place: [side] }) => side * sign > 0)).toBe(true);
