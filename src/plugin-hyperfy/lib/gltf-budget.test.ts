@@ -846,31 +846,58 @@ describe('the bundled models load under their budgets', () => {
 
   it('finds hair in the avatar that lies on the face: no lock ends or goes on under skin that one can see from the front', () => {
     const { skin } = faceIn([]);
-    const hair = pointsOf('Muse_Hair').map(({ place }) => place);
-    const strands = trianglesOf(hair, 'Muse_Hair');
-    const near = hair.filter(([side, up, ahead]) => Math.abs(side) < 0.08 && up > 0.785 && up < 0.94 && ahead < -0.07);
+    const hair = pointsOf('Muse_Hair');
+    const strands = trianglesOf(hair.map(({ place }) => place), 'Muse_Hair');
+    const near = hair.filter(({ place: [side, up, ahead] }) => Math.abs(side) < 0.08 && up > 0.785 && up < 0.94 && ahead < -0.07);
     expect(near.length).toBeGreaterThan(500);
-    for (const [side, up, ahead] of near) {
+    for (const { place: [side, up, ahead], held } of near) {
       const surface = front(skin, side, up);
       const under = (ahead - surface) * 1000;
+      // Hair this near to the skin turns with the head as the skin does, whatever the neck and the arms do
+      if (Math.abs(under) < 3) expect(held.head ?? 0, `held by the head at ${side}, ${up}`).toBeGreaterThan(0.95);
       // Deeper than that it is behind the face, and hair in front of the skin hides the spot
       if (under > 0.2 && under < 6) expect(front(strands, side, up), `${under} mm under the skin at ${side}, ${up}`).toBeLessThan(surface);
     }
   });
 
-  it.each([150, 165, 195, 210])('finds hair in the avatar that closes the view through the head from behind and below, at a turn of %d degrees', (turn) => {
-    const [a, e] = [(turn * Math.PI) / 180, (-15 * Math.PI) / 180];
+  /** Where the head turns, in the pose that the file holds. */
+  const headJoint = (): Vector => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const { nodes, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))) as {
+      nodes: { translation?: Vector; children?: number[] }[];
+      extensions: { VRM: { humanoid: { humanBones: { bone: string; node: number }[] } } };
+    };
+    const place: Vector = [0, 0, 0];
+    let node = extensions.VRM.humanoid.humanBones.find(({ bone }) => bone === 'head')!.node;
+    while (node >= 0) {
+      nodes[node].translation?.forEach((metres, axis) => (place[axis] += metres));
+      node = nodes.findIndex(({ children }) => children?.includes(node));
+    }
+    return place;
+  };
+
+  it.each([
+    [150, 0], [165, 0], [195, 0], [210, 0], [180, 30], [165, -30], [195, -30], [210, -30],
+  ])('finds an avatar whose head one cannot look through from behind and below, at a turn of %d degrees, with the head leaning by %d degrees', (turn, lean) => {
+    const dot = (one: Vector, other: Vector): number => one[0] * other[0] + one[1] * other[1] + one[2] * other[2];
+    const [a, e, l] = [turn, -15, lean].map((degrees) => (degrees * Math.PI) / 180);
     const [viewer, right] = [[Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)], [Math.cos(a), 0, Math.sin(a)]] as Vector[];
     const up: Vector = [-right[2] * viewer[1], right[2] * viewer[0] - right[0] * viewer[2], right[0] * viewer[1]];
-    const dot = (one: Vector, other: Vector): number => one[0] * other[0] + one[1] * other[1] + one[2] * other[2];
+    const joint = headJoint();
+    const leaning = ([x, y, z]: Vector, held = 1): Vector => {
+      const [side, high] = [x - joint[0], y - joint[1]];
+      const [toSide, toHigh] = [side * Math.cos(l) - high * Math.sin(l), side * Math.sin(l) + high * Math.cos(l)];
+      return [x + (toSide - side) * held, y + (toHigh - high) * held, z];
+    };
     // The picture that this viewer gets, in cells of 1.4 mm: which of them a triangle fills that faces the viewer
     const [cell, size] = [0.0014, 300];
+    const seenAt = (place: Vector): Vector => {
+      const from = place.map((metres, axis) => metres - joint[axis] - (axis === 1 ? 0.1 : 0)) as Vector;
+      return [dot(from, right) / cell + size / 2, dot(from, up) / cell + size / 2, 0];
+    };
     const filled = new Uint8Array(size * size);
     for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
-      const flat = pointsOf(material).map(({ place: [x, y, z] }): Vector => {
-        const from: Vector = [x, y - 0.88, z - 0.01];
-        return [dot(from, right) / cell + size / 2, dot(from, up) / cell + size / 2, 0];
-      });
+      const flat = pointsOf(material).map(({ place, held }) => seenAt(leaning(place, held.head ?? 0)));
       for (const [p, q, r] of trianglesOf(flat, material)) {
         const area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
         if (area >= 0) continue;
@@ -888,7 +915,12 @@ describe('the bundled models load under their budgets', () => {
         }
       }
     }
-    // What is empty and reaches the edge of the picture is beside her; the rest is a hole
+    // Nothing may be empty near the middle of the head, nor anywhere else that has something all around it
+    const [middleX, middleY] = seenAt(leaning([joint[0], joint[1] + 0.06, joint[2]]));
+    let open = 0;
+    filled.forEach((full, at) => {
+      if (!full && Math.hypot((at % size) - middleX, Math.floor(at / size) - middleY) * cell < 0.07) open++;
+    });
     const beside = Array.from({ length: size }, (_, i) => [i, i * size, i * size + size - 1, (size - 1) * size + i]).flat();
     while (beside.length > 0) {
       const at = beside.pop()!;
@@ -900,8 +932,15 @@ describe('the bundled models load under their budgets', () => {
       if (at >= size) beside.push(at - size);
       if (at < size * (size - 1)) beside.push(at + size);
     }
-    const hole = filled.reduce((sum, full) => sum + (full ? 0 : 1), 0) * (cell * 1000) ** 2;
-    expect(hole, 'mm² of holes').toBeLessThan(50);
+    const closedIn = filled.reduce((sum, full) => sum + (full ? 0 : 1), 0);
+    expect(open * (cell * 1000) ** 2, 'mm² of holes near the middle of the head').toBeLessThan(40);
+    expect(closedIn * (cell * 1000) ** 2, 'mm² of holes with something all around').toBeLessThan(40);
+  });
+
+  it('finds points in the avatar that all say which way their surface looks', () => {
+    for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
+      expect(pointsOf(material).filter(({ faces }) => Math.abs(Math.hypot(...faces) - 1) > 0.001)).toEqual([]);
+    }
   });
 
   it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
