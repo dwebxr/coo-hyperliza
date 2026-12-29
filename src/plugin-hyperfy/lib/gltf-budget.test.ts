@@ -665,16 +665,39 @@ describe('the bundled models load under their budgets', () => {
     expect(average(-1, [0.058, 0.068], [0.882, 0.892])).toBeGreaterThan(2); // outer end of the brow that no hair covers
   });
 
-  it.each([['a', 9], ['i', 4], ['u', 4.5], ['e', 6], ['o', 8]])('finds lips in the avatar that part for "%s", by %d mm or more', (preset, gap) => {
-    // The lips are two edges of the skin on the same line: points in one place that go apart
-    const edges = new Map<string, { skin: Vector[]; inside: Vector[] }>();
+  const apart = (one: Vector[], other: Vector[]): number[] => one.flatMap((a) => other.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
+
+  /**
+   * The line between the closed lips, which are two edges of the skin: points in one place that this vowel takes apart,
+   * with the ways that the skin and the inside of the mouth go from there.
+   */
+  const lipsIn = (preset: string): { place: Vector; skin: Vector[]; inside: Vector[] }[] => {
+    const edges = new Map<string, { place: Vector; skin: Vector[]; inside: Vector[] }>();
     for (const { place, way, skin } of movedBy(preset)) {
-      const edge = edges.get(place.join()) ?? { skin: [], inside: [] };
+      const edge = edges.get(place.join()) ?? { place, skin: [], inside: [] };
       edge[skin ? 'skin' : 'inside'].push(way);
       edges.set(place.join(), edge);
     }
-    const apart = (one: Vector[], other: Vector[]): number[] => one.flatMap((a) => other.map((b) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])));
-    const lips = [...edges.values()].filter(({ skin }) => Math.max(...apart(skin, skin)) > 0.01);
+    return [...edges.values()].filter(({ skin }) => Math.max(...apart(skin, skin)) > 0.01);
+  };
+
+  it('finds a slight smile in the avatar at rest: the line between its lips rises from the middle to both ends', () => {
+    const line = lipsIn('a').map(({ place }) => place);
+    const [left, right] = [Math.min(...line.map(([side]) => side)), Math.max(...line.map(([side]) => side))];
+    const height = (at: number): number => {
+      const ups = line.filter(([side]) => Math.abs(side - at) < 0.003).map(([, up]) => up * 1000);
+      expect(ups.length).toBeGreaterThan(0);
+      return ups.reduce((sum, up) => sum + up, 0) / ups.length;
+    };
+    const middle = height((left + right) / 2);
+    for (const end of [left, right]) {
+      expect(height(end) - middle).toBeGreaterThan(2);
+      expect(height(end) - middle).toBeLessThan(4);
+    }
+  });
+
+  it.each([['a', 9], ['i', 4], ['u', 4.5], ['e', 6], ['o', 8]])('finds lips in the avatar that part for "%s", by %d mm or more', (preset, gap) => {
+    const lips = lipsIn(preset);
     const gaps = lips.map(({ skin }) => Math.max(...skin.map(([, up]) => up)) - Math.min(...skin.map(([, up]) => up)));
     expect(Math.max(...gaps)).toBeGreaterThanOrEqual(gap);
     expect(gaps.filter((mm) => mm > gap / 2).length).toBeGreaterThan(10);
