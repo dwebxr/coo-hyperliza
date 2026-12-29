@@ -614,6 +614,12 @@ describe('the bundled models load under their budgets', () => {
 
   type Triangle = [Vector, Vector, Vector];
 
+  /** The triangles of this material, with their corners at these places for its points. */
+  const trianglesOf = (places: Vector[], material: string): Triangle[] => {
+    const edges = edgesOf(material);
+    return Array.from({ length: edges.length / 3 }, (_, i) => [0, 1, 2].map((corner) => places[edges[i * 3 + corner][0]]) as Triangle);
+  };
+
   /** The triangles of the skin, of the eyelids and of the rest (the inside of the mouth) with these expressions at their full strength together. */
   const faceIn = (presets: string[]): { skin: Triangle[]; lids: Triangle[]; rest: Triangle[] } => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
@@ -836,6 +842,66 @@ describe('the bundled models load under their budgets', () => {
     expect(locks.length).toBeGreaterThan(30);
     const ends = locks.map(lowest).sort((a, b) => a - b);
     expect(ends[Math.floor(ends.length * 0.9)] - ends[Math.floor(ends.length * 0.1)]).toBeGreaterThan(0.01);
+  });
+
+  it('finds hair in the avatar that lies on the face: no lock ends or goes on under skin that one can see from the front', () => {
+    const { skin } = faceIn([]);
+    const hair = pointsOf('Muse_Hair').map(({ place }) => place);
+    const strands = trianglesOf(hair, 'Muse_Hair');
+    const near = hair.filter(([side, up, ahead]) => Math.abs(side) < 0.08 && up > 0.785 && up < 0.94 && ahead < -0.07);
+    expect(near.length).toBeGreaterThan(500);
+    for (const [side, up, ahead] of near) {
+      const surface = front(skin, side, up);
+      const under = (ahead - surface) * 1000;
+      // Deeper than that it is behind the face, and hair in front of the skin hides the spot
+      if (under > 0.2 && under < 6) expect(front(strands, side, up), `${under} mm under the skin at ${side}, ${up}`).toBeLessThan(surface);
+    }
+  });
+
+  it.each([150, 165, 195, 210])('finds hair in the avatar that closes the view through the head from behind and below, at a turn of %d degrees', (turn) => {
+    const [a, e] = [(turn * Math.PI) / 180, (-15 * Math.PI) / 180];
+    const [viewer, right] = [[Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)], [Math.cos(a), 0, Math.sin(a)]] as Vector[];
+    const up: Vector = [-right[2] * viewer[1], right[2] * viewer[0] - right[0] * viewer[2], right[0] * viewer[1]];
+    const dot = (one: Vector, other: Vector): number => one[0] * other[0] + one[1] * other[1] + one[2] * other[2];
+    // The picture that this viewer gets, in cells of 1.4 mm: which of them a triangle fills that faces the viewer
+    const [cell, size] = [0.0014, 300];
+    const filled = new Uint8Array(size * size);
+    for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
+      const flat = pointsOf(material).map(({ place: [x, y, z] }): Vector => {
+        const from: Vector = [x, y - 0.88, z - 0.01];
+        return [dot(from, right) / cell + size / 2, dot(from, up) / cell + size / 2, 0];
+      });
+      for (const [p, q, r] of trianglesOf(flat, material)) {
+        const area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+        if (area >= 0) continue;
+        const range = (axis: number): [number, number] => [
+          Math.max(0, Math.ceil(Math.min(p[axis], q[axis], r[axis]))),
+          Math.min(size - 1, Math.floor(Math.max(p[axis], q[axis], r[axis]))),
+        ];
+        const [[left, last], [low, high]] = [range(0), range(1)];
+        for (let y = low; y <= high; y++) {
+          for (let x = left; x <= last; x++) {
+            const v = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area;
+            const w = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area;
+            if (v >= 0 && w >= 0 && v + w <= 1) filled[y * size + x] = 1;
+          }
+        }
+      }
+    }
+    // What is empty and reaches the edge of the picture is beside her; the rest is a hole
+    const beside = Array.from({ length: size }, (_, i) => [i, i * size, i * size + size - 1, (size - 1) * size + i]).flat();
+    while (beside.length > 0) {
+      const at = beside.pop()!;
+      if (filled[at]) continue;
+      filled[at] = 1;
+      const x = at % size;
+      if (x > 0) beside.push(at - 1);
+      if (x < size - 1) beside.push(at + 1);
+      if (at >= size) beside.push(at - size);
+      if (at < size * (size - 1)) beside.push(at + size);
+    }
+    const hole = filled.reduce((sum, full) => sum + (full ? 0 : 1), 0) * (cell * 1000) ** 2;
+    expect(hole, 'mm² of holes').toBeLessThan(50);
   });
 
   it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
