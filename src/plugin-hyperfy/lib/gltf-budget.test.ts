@@ -569,7 +569,7 @@ describe('the bundled models load under their budgets', () => {
   };
 
   /** Every point drawn with this material: its place, whether it is on the skin of the face, and which bones hold it. */
-  const pointsOf = (material: string): { place: Vector; onSkin: boolean; held: Record<string, number> }[] => {
+  const pointsOf = (material: string): { place: Vector; faces: Vector; onSkin: boolean; held: Record<string, number> }[] => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const jsonLength = vrm.readUInt32LE(12);
     const { meshes, materials, skins, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
@@ -583,7 +583,7 @@ describe('the bundled models load under their budgets', () => {
       const { bufferView, byteOffset = 0 } = accessors[attributes[name]];
       return 20 + jsonLength + 8 + (bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
     };
-    const [positions, pictures, joints, weights] = ['POSITION', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'].map(start);
+    const [positions, normals, pictures, joints, weights] = ['POSITION', 'NORMAL', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'].map(start);
     expect(accessors[attributes.JOINTS_0].componentType).toBe(5123);
     return Array.from({ length: accessors[attributes.POSITION].count }, (_, i) => {
       const held: Record<string, number> = {};
@@ -592,8 +592,8 @@ describe('the bundled models load under their budgets', () => {
         const bone = bones.get(vrm.readUInt16LE(joints + i * 8 + slot * 2))!;
         if (weight > 0) held[bone] = (held[bone] ?? 0) + weight;
       }
-      const place = [0, 4, 8].map((part) => vrm.readFloatLE(positions + i * 12 + part)) as Vector;
-      return { place, held, onSkin: Math.abs(vrm.readFloatLE(pictures + i * 8) - (place[0] + 0.1175) / 0.225) < 1e-4 };
+      const [place, faces] = [positions, normals].map((from) => [0, 4, 8].map((part) => vrm.readFloatLE(from + i * 12 + part)) as Vector);
+      return { place, faces, held, onSkin: Math.abs(vrm.readFloatLE(pictures + i * 8) - (place[0] + 0.1175) / 0.225) < 1e-4 };
     });
   };
 
@@ -700,6 +700,16 @@ describe('the bundled models load under their budgets', () => {
     }
     return [...edges.values()].filter(({ skin }) => Math.max(...apart(skin, skin)) > 0.01);
   };
+
+  it('finds skin around the mouth and on the chin of the avatar that takes light from above as the cheeks do, so that no dark band lies there', () => {
+    const chin = pointsOf('Muse_Face').filter(
+      ({ place: [side, up, ahead], onSkin }) => onSkin && Math.abs(side) < 0.05 && up > 0.765 && up < 0.812 && ahead < -0.085,
+    );
+    expect(chin.length).toBeGreaterThan(1000);
+    const downward = chin.map(({ faces: [, up] }) => -up);
+    expect(downward.reduce((sum, down) => sum + down, 0) / downward.length).toBeLessThan(0.25);
+    expect(Math.max(...downward)).toBeLessThan(0.5);
+  });
 
   it('finds a slight smile in the avatar at rest: the line between its lips rises from the middle to both ends', () => {
     const line = lipsIn('a').map(({ place }) => place);
