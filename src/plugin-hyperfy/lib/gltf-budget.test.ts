@@ -702,13 +702,29 @@ describe('the bundled models load under their budgets', () => {
   };
 
   it('finds skin around the mouth and on the chin of the avatar that takes light from above as the cheeks do, so that no dark band lies there', () => {
+    const drawn = new Set(edgesOf('Muse_Face').flat());
     const chin = pointsOf('Muse_Face').filter(
-      ({ place: [side, up, ahead], onSkin }) => onSkin && Math.abs(side) < 0.05 && up > 0.765 && up < 0.812 && ahead < -0.085,
+      ({ place: [side, up, ahead], onSkin }, i) => drawn.has(i) && onSkin && Math.abs(side) < 0.05 && up > 0.765 && up < 0.812 && ahead < -0.085,
     );
     expect(chin.length).toBeGreaterThan(1000);
     const downward = chin.map(({ faces: [, up] }) => -up);
-    expect(downward.reduce((sum, down) => sum + down, 0) / downward.length).toBeLessThan(0.25);
+    const mean = downward.reduce((sum, down) => sum + down, 0) / downward.length;
+    expect(mean).toBeLessThan(0.25);
+    expect(mean).toBeGreaterThan(-0.1); // nor does it look up
     expect(Math.max(...downward)).toBeLessThan(0.5);
+  });
+
+  /** How high the chin ends in the middle of the face, by the skin at rest. */
+  const chinEnd = (skin: Triangle[]): number => {
+    const ups = skin.flat().flatMap(([side, up, ahead]) => (Math.abs(side + 0.002) < 0.01 && ahead < -0.05 ? [up] : []));
+    expect(ups.length).toBeGreaterThan(100);
+    return Math.min(...ups);
+  };
+
+  it('finds a small chin in the avatar: it ends less than 35 mm below the line between the lips', () => {
+    const lips = lipsIn('a').flatMap(({ place: [side, up] }) => (Math.abs(side + 0.002) < 0.003 ? [up] : []));
+    expect(lips.length).toBeGreaterThan(0);
+    expect((Math.min(...lips) - chinEnd(faceIn([]).skin)) * 1000).toBeLessThan(35);
   });
 
   it('finds a slight smile in the avatar at rest: the line between its lips rises from the middle to both ends', () => {
@@ -741,8 +757,9 @@ describe('the bundled models load under their budgets', () => {
     // Seen from the front: how much of the picture a triangle takes, in square millimetres; less than nothing once it is turned over
     const seen = ([a, b, c]: Triangle): number => ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) * 5e5;
     const [still, talking] = [faceIn([]).skin, faceIn(presets.split('+')).skin];
+    const end = chinEnd(still);
     const chin = still.flatMap((triangle, i) =>
-      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > 0.762 && height < 0.786) && seen(triangle) > 0 ? [i] : [],
+      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > end + 0.0085 && height < 0.788) && seen(triangle) > 0 ? [i] : [],
     );
     expect(chin.length).toBeGreaterThan(50);
     for (const i of chin) expect(seen(talking[i]), `mm² at ${still[i][0]}`).toBeGreaterThan(-0.05);
