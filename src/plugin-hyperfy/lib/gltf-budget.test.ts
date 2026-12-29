@@ -612,8 +612,10 @@ describe('the bundled models load under their budgets', () => {
     return Array.from({ length: count }, (_, i) => [corner(i), corner(i % 3 === 2 ? i - 2 : i + 1)]);
   };
 
-  /** The triangles of the skin and of the eyelids with these expressions at their full strength together. */
-  const faceIn = (presets: string[]): { skin: [Vector, Vector, Vector][]; lids: [Vector, Vector, Vector][] } => {
+  type Triangle = [Vector, Vector, Vector];
+
+  /** The triangles of the skin, of the eyelids and of the rest (the inside of the mouth) with these expressions at their full strength together. */
+  const faceIn = (presets: string[]): { skin: Triangle[]; lids: Triangle[]; rest: Triangle[] } => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const jsonLength = vrm.readUInt32LE(12);
     const { meshes, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
@@ -637,15 +639,33 @@ describe('the bundled models load under their budgets', () => {
     }
     const index = accessors[primitive.indices];
     expect(index.componentType).toBe(5123);
-    const skin: [Vector, Vector, Vector][] = [];
-    const lids: [Vector, Vector, Vector][] = [];
+    const skin: Triangle[] = [];
+    const lids: Triangle[] = [];
+    const rest: Triangle[] = [];
     for (let i = 0; i < index.count; i += 3) {
       const corners = [0, 1, 2].map((corner) => vrm.readUInt16LE(start(index.bufferView, index.byteOffset) + (i + corner) * 2));
-      const triangle = corners.map((corner) => points[corner].place) as [Vector, Vector, Vector];
+      const triangle = corners.map((corner) => points[corner].place) as Triangle;
       if (corners.every((corner) => lid.has(corner))) lids.push(triangle);
       else if (corners.every((corner) => points[corner].onSkin)) skin.push(triangle);
+      else rest.push(triangle);
     }
-    return { skin, lids };
+    return { skin, lids, rest };
+  };
+
+  /**
+   * Straight from the front: how far forward (minus) a surface is at a spot, by the triangles over it that face the
+   * viewer. The others are not drawn.
+   */
+  const front = (triangles: Triangle[], x: number, y: number): number => {
+    let depth = Infinity;
+    for (const [a, b, c] of triangles) {
+      const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
+      if (area >= 0) continue;
+      const v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
+      const w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
+      if (v >= 0 && w >= 0 && v + w <= 1) depth = Math.min(depth, a[2] + v * (b[2] - a[2]) + w * (c[2] - a[2]));
+    }
+    return depth;
   };
 
   it('finds an angry face in the avatar that moves its brows, lids and mouth enough to be seen', () => {
@@ -709,13 +729,29 @@ describe('the bundled models load under their budgets', () => {
 
   it.each(['a', 'i', 'u', 'e', 'o', 'a+angry', 'o+angry', 'a+joy'])('finds a chin in the avatar that goes along with the lower lip for %s, so that its skin does not fold', (presets) => {
     // Seen from the front: how much of the picture a triangle takes, in square millimetres; less than nothing once it is turned over
-    const seen = ([a, b, c]: [Vector, Vector, Vector]): number => ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) * 5e5;
+    const seen = ([a, b, c]: Triangle): number => ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) * 5e5;
     const [still, talking] = [faceIn([]).skin, faceIn(presets.split('+')).skin];
     const chin = still.flatMap((triangle, i) =>
       triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > 0.762 && height < 0.786) && seen(triangle) > 0 ? [i] : [],
     );
     expect(chin.length).toBeGreaterThan(50);
     for (const i of chin) expect(seen(talking[i]), `mm² at ${still[i][0]}`).toBeGreaterThan(-0.05);
+  });
+
+  it.each(['a', 'o', 'a+sorrow', 'i+sorrow', 'u+sorrow', 'e+sorrow', 'o+sorrow', 'a+angry', 'o+angry', 'a+joy', 'a+fun'])('finds a mouth in the avatar whose tongue and teeth stay behind the skin around it for %s', (presets) => {
+    const mouth = (triangles: Triangle[]): Triangle[] => triangles.filter((triangle) => triangle.some(([side, up]) => Math.abs(side) < 0.03 && up > 0.75 && up < 0.81));
+    const face = faceIn(presets.split('+'));
+    const [skin, inside] = [mouth(face.skin), mouth(face.rest)];
+    let covered = 0;
+    for (let side = -0.022; side <= 0.018; side += 0.002) {
+      for (let up = 0.762; up <= 0.805; up += 0.0005) {
+        const behind = (front(inside, side, up) - front(skin, side, up)) * 1000;
+        if (!Number.isFinite(behind)) continue; // only skin here, or the open mouth
+        covered++;
+        expect(behind, `mm at ${side}, ${up}`).toBeGreaterThan(0.3);
+      }
+    }
+    expect(covered).toBeGreaterThan(50);
   });
 
   it.each([['blink_l', -1], ['blink_r', 1]])('finds an upper lid in the avatar that comes down over the whole of that one eye for "%s"', (preset, sign) => {
@@ -726,19 +762,6 @@ describe('the bundled models load under their budgets', () => {
 
   it.each(['blink', 'blink_l+blink_r', 'blink+angry', 'blink+joy', 'blink+sorrow', 'blink+fun'])('finds lids in the avatar that cover both eyes when shut, with %s', (presets) => {
     const face = faceIn(presets.split('+'));
-    // Straight from the front: how far forward (minus) the lids and the skin are at a spot, by the triangles over it
-    // that face the viewer. The others are not drawn.
-    const front = (triangles: [Vector, Vector, Vector][], x: number, y: number): number => {
-      let depth = Infinity;
-      for (const [a, b, c] of triangles) {
-        const area = (b[0] - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (b[1] - a[1]);
-        if (area >= 0) continue;
-        const v = ((x - a[0]) * (c[1] - a[1]) - (c[0] - a[0]) * (y - a[1])) / area;
-        const w = ((b[0] - a[0]) * (y - a[1]) - (x - a[0]) * (b[1] - a[1])) / area;
-        if (v >= 0 && w >= 0 && v + w <= 1) depth = Math.min(depth, a[2] + v * (b[2] - a[2]) + w * (c[2] - a[2]));
-      }
-      return depth;
-    };
     for (const sign of [-1, 1]) {
       for (let across = 0.03; across <= 0.05; across += 0.004) {
         // The eye reaches lower in its middle than at its corners
