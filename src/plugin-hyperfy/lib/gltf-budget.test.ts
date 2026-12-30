@@ -569,7 +569,7 @@ describe('the bundled models load under their budgets', () => {
   };
 
   /** Every point drawn with this material: its place, whether it is on the skin of the face, and which bones hold it. */
-  const pointsOf = (material: string): { place: Vector; onSkin: boolean; held: Record<string, number> }[] => {
+  const pointsOf = (material: string): { place: Vector; faces: Vector; onSkin: boolean; held: Record<string, number> }[] => {
     const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
     const jsonLength = vrm.readUInt32LE(12);
     const { meshes, materials, skins, accessors, bufferViews, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + jsonLength));
@@ -583,7 +583,7 @@ describe('the bundled models load under their budgets', () => {
       const { bufferView, byteOffset = 0 } = accessors[attributes[name]];
       return 20 + jsonLength + 8 + (bufferViews[bufferView].byteOffset ?? 0) + byteOffset;
     };
-    const [positions, pictures, joints, weights] = ['POSITION', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'].map(start);
+    const [positions, normals, pictures, joints, weights] = ['POSITION', 'NORMAL', 'TEXCOORD_0', 'JOINTS_0', 'WEIGHTS_0'].map(start);
     expect(accessors[attributes.JOINTS_0].componentType).toBe(5123);
     return Array.from({ length: accessors[attributes.POSITION].count }, (_, i) => {
       const held: Record<string, number> = {};
@@ -592,8 +592,8 @@ describe('the bundled models load under their budgets', () => {
         const bone = bones.get(vrm.readUInt16LE(joints + i * 8 + slot * 2))!;
         if (weight > 0) held[bone] = (held[bone] ?? 0) + weight;
       }
-      const place = [0, 4, 8].map((part) => vrm.readFloatLE(positions + i * 12 + part)) as Vector;
-      return { place, held, onSkin: Math.abs(vrm.readFloatLE(pictures + i * 8) - (place[0] + 0.1175) / 0.225) < 1e-4 };
+      const [place, faces] = [positions, normals].map((from) => [0, 4, 8].map((part) => vrm.readFloatLE(from + i * 12 + part)) as Vector);
+      return { place, faces, held, onSkin: Math.abs(vrm.readFloatLE(pictures + i * 8) - (place[0] + 0.1175) / 0.225) < 1e-4 };
     });
   };
 
@@ -613,6 +613,12 @@ describe('the bundled models load under their budgets', () => {
   };
 
   type Triangle = [Vector, Vector, Vector];
+
+  /** The triangles of this material, with their corners at these places for its points. */
+  const trianglesOf = (places: Vector[], material: string): Triangle[] => {
+    const edges = edgesOf(material);
+    return Array.from({ length: edges.length / 3 }, (_, i) => [0, 1, 2].map((corner) => places[edges[i * 3 + corner][0]]) as Triangle);
+  };
 
   /** The triangles of the skin, of the eyelids and of the rest (the inside of the mouth) with these expressions at their full strength together. */
   const faceIn = (presets: string[]): { skin: Triangle[]; lids: Triangle[]; rest: Triangle[] } => {
@@ -701,6 +707,32 @@ describe('the bundled models load under their budgets', () => {
     return [...edges.values()].filter(({ skin }) => Math.max(...apart(skin, skin)) > 0.01);
   };
 
+  it('finds skin around the mouth and on the chin of the avatar that takes light from above as the cheeks do, so that no dark band lies there', () => {
+    const drawn = new Set(edgesOf('Muse_Face').flat());
+    const chin = pointsOf('Muse_Face').filter(
+      ({ place: [side, up, ahead], onSkin }, i) => drawn.has(i) && onSkin && Math.abs(side) < 0.05 && up > 0.765 && up < 0.812 && ahead < -0.085,
+    );
+    expect(chin.length).toBeGreaterThan(1000);
+    const downward = chin.map(({ faces: [, up] }) => -up);
+    const mean = downward.reduce((sum, down) => sum + down, 0) / downward.length;
+    expect(mean).toBeLessThan(0.25);
+    expect(mean).toBeGreaterThan(-0.1); // nor does it look up
+    expect(Math.max(...downward)).toBeLessThan(0.5);
+  });
+
+  /** How high the chin ends in the middle of the face, by the skin at rest. */
+  const chinEnd = (skin: Triangle[]): number => {
+    const ups = skin.flat().flatMap(([side, up, ahead]) => (Math.abs(side + 0.002) < 0.01 && ahead < -0.05 ? [up] : []));
+    expect(ups.length).toBeGreaterThan(100);
+    return Math.min(...ups);
+  };
+
+  it('finds a small chin in the avatar: it ends less than 35 mm below the line between the lips', () => {
+    const lips = lipsIn('a').flatMap(({ place: [side, up] }) => (Math.abs(side + 0.002) < 0.003 ? [up] : []));
+    expect(lips.length).toBeGreaterThan(0);
+    expect((Math.min(...lips) - chinEnd(faceIn([]).skin)) * 1000).toBeLessThan(35);
+  });
+
   it('finds a slight smile in the avatar at rest: the line between its lips rises from the middle to both ends', () => {
     const line = lipsIn('a').map(({ place }) => place);
     const [left, right] = [Math.min(...line.map(([side]) => side)), Math.max(...line.map(([side]) => side))];
@@ -731,8 +763,9 @@ describe('the bundled models load under their budgets', () => {
     // Seen from the front: how much of the picture a triangle takes, in square millimetres; less than nothing once it is turned over
     const seen = ([a, b, c]: Triangle): number => ((c[0] - a[0]) * (b[1] - a[1]) - (b[0] - a[0]) * (c[1] - a[1])) * 5e5;
     const [still, talking] = [faceIn([]).skin, faceIn(presets.split('+')).skin];
+    const end = chinEnd(still);
     const chin = still.flatMap((triangle, i) =>
-      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > 0.762 && height < 0.786) && seen(triangle) > 0 ? [i] : [],
+      triangle.every(([side, height]) => Math.abs(side) < 0.03 && height > end + 0.00825 && height < 0.78815) && seen(triangle) > 0 ? [i] : [],
     );
     expect(chin.length).toBeGreaterThan(50);
     for (const i of chin) expect(seen(talking[i]), `mm² at ${still[i][0]}`).toBeGreaterThan(-0.05);
@@ -783,6 +816,183 @@ describe('the bundled models load under their budgets', () => {
       expect(ends.every(({ place: [side] }) => side * (arm === 'leftUpperArm' ? -1 : 1) > 0)).toBe(true);
     }
     for (const { held } of hair) expect((held.head ?? 0) + (held.neck ?? 0)).toBeGreaterThan(0.75);
+  });
+
+  it('finds hair in the avatar that is made of many single locks with ends of their own, and not of one shell', () => {
+    const hair = pointsOf('Muse_Hair');
+    // Points in the same place are one point here: the picture cuts the surface into parts that the eye does not see
+    const at = hair.map(({ place }) => place.map((metres) => Math.round(metres * 1e5)).join());
+    const heads = new Map(at.map((spot) => [spot, spot]));
+    const headOf = (spot: string): string => {
+      let head = spot;
+      while (heads.get(head) !== head) head = heads.get(head)!;
+      heads.set(spot, head);
+      return head;
+    };
+    for (const [one, other] of edgesOf('Muse_Hair')) heads.set(headOf(at[one]), headOf(at[other]));
+    const pieces = new Map<string, number[]>();
+    hair.forEach(({ place: [, height] }, i) => {
+      const heights = pieces.get(headOf(at[i])) ?? [];
+      heights.push(height);
+      pieces.set(headOf(at[i]), heights);
+    });
+    const [lowest, highest] = [Math.min, Math.max].map((most) => (heights: number[]) => heights.reduce((a, b) => most(a, b)));
+    // The two ears stand higher than any lock ends
+    const locks = [...pieces.values()].filter((heights) => highest(heights) - lowest(heights) > 0.08 && lowest(heights) < 0.85);
+    expect(locks.length).toBeGreaterThan(30);
+    const ends = locks.map(lowest).sort((a, b) => a - b);
+    expect(ends[Math.floor(ends.length * 0.9)] - ends[Math.floor(ends.length * 0.1)]).toBeGreaterThan(0.01);
+  });
+
+  it('finds hair in the avatar that lies on the face: no lock ends or goes on under skin that one can see from the front', () => {
+    const { skin } = faceIn([]);
+    const hair = pointsOf('Muse_Hair');
+    const strands = trianglesOf(hair.map(({ place }) => place), 'Muse_Hair');
+    const near = hair.filter(({ place: [side, up, ahead] }) => Math.abs(side) < 0.08 && up > 0.785 && up < 0.94 && ahead < -0.07);
+    expect(near.length).toBeGreaterThan(500);
+    for (const { place: [side, up, ahead], held } of near) {
+      const surface = front(skin, side, up);
+      const under = (ahead - surface) * 1000;
+      // Hair this near to the skin turns with the head as the skin does, whatever the neck and the arms do
+      if (Math.abs(under) < 3) expect(held.head ?? 0, `held by the head at ${side}, ${up}`).toBeGreaterThan(0.95);
+      // Deeper than that it is behind the face, and hair in front of the skin hides the spot
+      if (under > 0.2 && under < 6) expect(front(strands, side, up), `${under} mm under the skin at ${side}, ${up}`).toBeLessThan(surface);
+    }
+  });
+
+  /** Where the head turns, in the pose that the file holds. */
+  const headJoint = (): Vector => {
+    const vrm = readFileSync(path.join(root, 'avatars/avatar.vrm'));
+    const { nodes, extensions } = JSON.parse(vrm.toString('utf8', 20, 20 + vrm.readUInt32LE(12))) as {
+      nodes: { translation?: Vector; children?: number[] }[];
+      extensions: { VRM: { humanoid: { humanBones: { bone: string; node: number }[] } } };
+    };
+    const place: Vector = [0, 0, 0];
+    let node = extensions.VRM.humanoid.humanBones.find(({ bone }) => bone === 'head')!.node;
+    while (node >= 0) {
+      nodes[node].translation?.forEach((metres, axis) => (place[axis] += metres));
+      node = nodes.findIndex(({ children }) => children?.includes(node));
+    }
+    return place;
+  };
+
+  const [cell, size] = [0.0014, 300];
+  const dot = (one: Vector, other: Vector): number => one[0] * other[0] + one[1] * other[1] + one[2] * other[2];
+
+  /**
+   * The picture of her head for a viewer `turn` degrees around her (0 is her front) and `lift` degrees above her, in
+   * cells of 1.4 mm: in each the material that the viewer sees (1 body, 2 hair, 3 face), or 0. A triangle shows only
+   * the side it faces. Her head leans by `lean` degrees; the expressions are at their full strength together.
+   */
+  const seenFrom = (turn: number, lift: number, lean = 0, presets: string[] = []) => {
+    const [a, e, l] = [turn, lift, lean].map((degrees) => (degrees * Math.PI) / 180);
+    const viewer: Vector = [Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)];
+    const right: Vector = [Math.cos(a), 0, Math.sin(a)];
+    const up: Vector = [-right[2] * viewer[1], right[2] * viewer[0] - right[0] * viewer[2], right[0] * viewer[1]];
+    const joint = headJoint();
+    const leaning = ([x, y, z]: Vector, held = 1): Vector => {
+      const [side, high] = [x - joint[0], y - joint[1]];
+      const [toSide, toHigh] = [side * Math.cos(l) - high * Math.sin(l), side * Math.sin(l) + high * Math.cos(l)];
+      return [x + (toSide - side) * held, y + (toHigh - high) * held, z];
+    };
+    const inPicture = (place: Vector): Vector => {
+      const from = place.map((metres, axis) => metres - joint[axis] - (axis === 1 ? 0.1 : 0)) as Vector;
+      return [dot(from, right) / cell + size / 2, dot(from, up) / cell + size / 2, dot(from, viewer)];
+    };
+    const shown = new Uint8Array(size * size);
+    const nearest = new Float32Array(size * size).fill(-Infinity);
+    ['Muse_Body', 'Muse_Hair', 'Muse_Face'].forEach((material, index) => {
+      const triangles =
+        material === 'Muse_Face' && presets.length > 0
+          ? Object.values(faceIn(presets)).flat()
+          : trianglesOf(pointsOf(material).map(({ place, held }) => leaning(place, held.head ?? 0)), material);
+      for (const [p, q, r] of triangles.map((corners) => corners.map(inPicture))) {
+        const area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
+        if (area >= 0) continue;
+        const range = (axis: number): [number, number] => [
+          Math.max(0, Math.ceil(Math.min(p[axis], q[axis], r[axis]))),
+          Math.min(size - 1, Math.floor(Math.max(p[axis], q[axis], r[axis]))),
+        ];
+        const [[left, last], [low, high]] = [range(0), range(1)];
+        for (let y = low; y <= high; y++) {
+          for (let x = left; x <= last; x++) {
+            const v = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area;
+            const w = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area;
+            const near = p[2] + (q[2] - p[2]) * v + (r[2] - p[2]) * w;
+            if (v < 0 || w < 0 || v + w > 1 || near <= nearest[y * size + x]) continue;
+            nearest[y * size + x] = near;
+            shown[y * size + x] = index + 1;
+          }
+        }
+      }
+    });
+    /** How far each cell is from this place on her head, in metres across the picture. */
+    const awayFrom = (place: Vector): ((at: number) => number) => {
+      const [x, y] = inPicture(leaning(place));
+      return (at) => Math.hypot((at % size) - x, Math.floor(at / size) - y) * cell;
+    };
+    return { shown, awayFrom };
+  };
+
+  it.each([
+    [150, -15, 0], [165, -15, 0], [195, -15, 0], [210, -15, 0], [180, -15, 30], [170, -12, 30],
+    [165, -15, -30], [195, -15, -30], [210, -15, -30], [188, -12, -30], [185, -12, -15],
+  ])('finds an avatar whose head one cannot look through: from %d degrees around her and %d degrees above, with the head leaning by %d', (turn, lift, lean) => {
+    const { shown, awayFrom } = seenFrom(turn, lift, lean);
+    // Nothing may be empty near the middle of the head, nor anywhere else that has something all around it
+    const joint = headJoint();
+    const away = awayFrom([joint[0], joint[1] + 0.06, joint[2]]);
+    let open = 0;
+    shown.forEach((material, at) => {
+      if (material === 0 && away(at) < 0.07) open++;
+    });
+    const beside = Array.from({ length: size }, (_, i) => [i, i * size, i * size + size - 1, (size - 1) * size + i]).flat();
+    while (beside.length > 0) {
+      const at = beside.pop()!;
+      if (shown[at]) continue;
+      shown[at] = 1;
+      const x = at % size;
+      if (x > 0) beside.push(at - 1);
+      if (x < size - 1) beside.push(at + 1);
+      if (at >= size) beside.push(at - size);
+      if (at < size * (size - 1)) beside.push(at + size);
+    }
+    const closedIn = shown.reduce((sum, material) => sum + (material ? 0 : 1), 0);
+    expect(open * (cell * 1000) ** 2, 'mm² of holes near the middle of the head').toBeLessThan(20);
+    expect(closedIn * (cell * 1000) ** 2, 'mm² of holes with something all around').toBeLessThan(20);
+  });
+
+  it.each([['joy+a', 40, -30], ['joy+i', -40, -20], ['joy+e', 60, -20], ['joy+a', 72, 0], ['angry+a', 72, 5]] as [string, number, number][])(
+    'finds no hair in the open mouth of the avatar: %s, from %d degrees around her and %d degrees above',
+    (presets, turn, lift) => {
+      const [still, open] = [seenFrom(turn, lift), seenFrom(turn, lift, 0, presets.split('+'))];
+      const away = still.awayFrom([0, 0.812, -0.125]);
+      let hair = 0;
+      open.shown.forEach((material, at) => {
+        if (material === 2 && still.shown[at] === 3 && away(at) < 0.035) hair++;
+      });
+      expect(hair, 'cells of hair where the closed mouth shows skin').toBe(0);
+    },
+  );
+
+  it('finds no hair in the avatar that sticks out of the skin under her chin', () => {
+    // Looked at from below, the lowest skin is the nearest; from there her left is on the other side
+    const upright = ([side, up, ahead]: Vector): Vector => [-side, ahead, up];
+    const skin = faceIn([]).skin.map((corners) => corners.map(upright) as Triangle);
+    const near = trianglesOf(pointsOf('Muse_Hair').map(({ place }) => place), 'Muse_Hair').flatMap(([p, q, r]) =>
+      ([[p, q], [q, r], [r, p]] as [Vector, Vector][]).map(([a, b]) => a.map((metres, axis) => (metres + b[axis]) / 2) as Vector),
+    ).filter(([side, up, ahead]) => Math.abs(side) < 0.045 && up < 0.8 && ahead < -0.085);
+    expect(near.length).toBeGreaterThan(100);
+    for (const [side, up, ahead] of near) {
+      expect(front(skin, -side, ahead), `the lowest skin at ${side}, ${ahead}, where hair is at ${up}`).toBeLessThan(up);
+    }
+  });
+
+  it('finds points in the avatar that all say which way their surface looks', () => {
+    for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
+      // Asked this way round, so that a normal that is not a number is found too
+      expect(pointsOf(material).filter(({ faces }) => !(Math.abs(Math.hypot(...faces) - 1) <= 0.001))).toEqual([]);
+    }
   });
 
   it('finds hair in the avatar whose hold changes little by little from point to point, so that it bends and does not fold', () => {
