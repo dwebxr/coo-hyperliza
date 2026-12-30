@@ -962,7 +962,7 @@ describe('the bundled models load under their budgets', () => {
     expect(closedIn * (cell * 1000) ** 2, 'mm² of holes with something all around').toBeLessThan(20);
   });
 
-  it.each([['joy+a', 40, -30], ['joy+i', -40, -20], ['joy+e', 60, -20], ['fun+i', -40, -20]])(
+  it.each([['joy+a', 40, -30], ['joy+i', -40, -20], ['joy+e', 60, -20], ['joy+a', 72, 0], ['angry+a', 72, 5]] as [string, number, number][])(
     'finds no hair in the open mouth of the avatar: %s, from %d degrees around her and %d degrees above',
     (presets, turn, lift) => {
       const [still, open] = [seenFrom(turn, lift), seenFrom(turn, lift, 0, presets.split('+'))];
@@ -971,9 +971,22 @@ describe('the bundled models load under their budgets', () => {
       open.shown.forEach((material, at) => {
         if (material === 2 && still.shown[at] === 3 && away(at) < 0.035) hair++;
       });
-      expect(hair * (cell * 1000) ** 2, 'mm² of hair where the closed mouth shows skin').toBeLessThan(2);
+      expect(hair, 'cells of hair where the closed mouth shows skin').toBe(0);
     },
   );
+
+  it('finds no hair in the avatar that sticks out of the skin under her chin', () => {
+    // Looked at from below, the lowest skin is the nearest; from there her left is on the other side
+    const upright = ([side, up, ahead]: Vector): Vector => [-side, ahead, up];
+    const skin = faceIn([]).skin.map((corners) => corners.map(upright) as Triangle);
+    const near = trianglesOf(pointsOf('Muse_Hair').map(({ place }) => place), 'Muse_Hair').flatMap(([p, q, r]) =>
+      ([[p, q], [q, r], [r, p]] as [Vector, Vector][]).map(([a, b]) => a.map((metres, axis) => (metres + b[axis]) / 2) as Vector),
+    ).filter(([side, up, ahead]) => Math.abs(side) < 0.045 && up < 0.8 && ahead < -0.085);
+    expect(near.length).toBeGreaterThan(100);
+    for (const [side, up, ahead] of near) {
+      expect(front(skin, -side, ahead), `the lowest skin at ${side}, ${ahead}, where hair is at ${up}`).toBeLessThan(up);
+    }
+  });
 
   it('finds points in the avatar that all say which way their surface looks', () => {
     for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
