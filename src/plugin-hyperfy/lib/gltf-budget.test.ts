@@ -876,12 +876,18 @@ describe('the bundled models load under their budgets', () => {
     return place;
   };
 
-  it.each([
-    [150, 0], [165, 0], [195, 0], [210, 0], [180, 30], [165, -30], [195, -30], [210, -30],
-  ])('finds an avatar whose head one cannot look through from behind and below, at a turn of %d degrees, with the head leaning by %d degrees', (turn, lean) => {
-    const dot = (one: Vector, other: Vector): number => one[0] * other[0] + one[1] * other[1] + one[2] * other[2];
-    const [a, e, l] = [turn, -15, lean].map((degrees) => (degrees * Math.PI) / 180);
-    const [viewer, right] = [[Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)], [Math.cos(a), 0, Math.sin(a)]] as Vector[];
+  const [cell, size] = [0.0014, 300];
+  const dot = (one: Vector, other: Vector): number => one[0] * other[0] + one[1] * other[1] + one[2] * other[2];
+
+  /**
+   * The picture of her head for a viewer `turn` degrees around her (0 is her front) and `lift` degrees above her, in
+   * cells of 1.4 mm: in each the material that the viewer sees (1 body, 2 hair, 3 face), or 0. A triangle shows only
+   * the side it faces. Her head leans by `lean` degrees; the expressions are at their full strength together.
+   */
+  const seenFrom = (turn: number, lift: number, lean = 0, presets: string[] = []) => {
+    const [a, e, l] = [turn, lift, lean].map((degrees) => (degrees * Math.PI) / 180);
+    const viewer: Vector = [Math.sin(a) * Math.cos(e), Math.sin(e), -Math.cos(a) * Math.cos(e)];
+    const right: Vector = [Math.cos(a), 0, Math.sin(a)];
     const up: Vector = [-right[2] * viewer[1], right[2] * viewer[0] - right[0] * viewer[2], right[0] * viewer[1]];
     const joint = headJoint();
     const leaning = ([x, y, z]: Vector, held = 1): Vector => {
@@ -889,16 +895,18 @@ describe('the bundled models load under their budgets', () => {
       const [toSide, toHigh] = [side * Math.cos(l) - high * Math.sin(l), side * Math.sin(l) + high * Math.cos(l)];
       return [x + (toSide - side) * held, y + (toHigh - high) * held, z];
     };
-    // The picture that this viewer gets, in cells of 1.4 mm: which of them a triangle fills that faces the viewer
-    const [cell, size] = [0.0014, 300];
-    const seenAt = (place: Vector): Vector => {
+    const inPicture = (place: Vector): Vector => {
       const from = place.map((metres, axis) => metres - joint[axis] - (axis === 1 ? 0.1 : 0)) as Vector;
-      return [dot(from, right) / cell + size / 2, dot(from, up) / cell + size / 2, 0];
+      return [dot(from, right) / cell + size / 2, dot(from, up) / cell + size / 2, dot(from, viewer)];
     };
-    const filled = new Uint8Array(size * size);
-    for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
-      const flat = pointsOf(material).map(({ place, held }) => seenAt(leaning(place, held.head ?? 0)));
-      for (const [p, q, r] of trianglesOf(flat, material)) {
+    const shown = new Uint8Array(size * size);
+    const nearest = new Float32Array(size * size).fill(-Infinity);
+    ['Muse_Body', 'Muse_Hair', 'Muse_Face'].forEach((material, index) => {
+      const triangles =
+        material === 'Muse_Face' && presets.length > 0
+          ? Object.values(faceIn(presets)).flat()
+          : trianglesOf(pointsOf(material).map(({ place, held }) => leaning(place, held.head ?? 0)), material);
+      for (const [p, q, r] of triangles.map((corners) => corners.map(inPicture))) {
         const area = (q[0] - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (q[1] - p[1]);
         if (area >= 0) continue;
         const range = (axis: number): [number, number] => [
@@ -910,36 +918,67 @@ describe('the bundled models load under their budgets', () => {
           for (let x = left; x <= last; x++) {
             const v = ((x - p[0]) * (r[1] - p[1]) - (r[0] - p[0]) * (y - p[1])) / area;
             const w = ((q[0] - p[0]) * (y - p[1]) - (x - p[0]) * (q[1] - p[1])) / area;
-            if (v >= 0 && w >= 0 && v + w <= 1) filled[y * size + x] = 1;
+            const near = p[2] + (q[2] - p[2]) * v + (r[2] - p[2]) * w;
+            if (v < 0 || w < 0 || v + w > 1 || near <= nearest[y * size + x]) continue;
+            nearest[y * size + x] = near;
+            shown[y * size + x] = index + 1;
           }
         }
       }
-    }
+    });
+    /** How far each cell is from this place on her head, in metres across the picture. */
+    const awayFrom = (place: Vector): ((at: number) => number) => {
+      const [x, y] = inPicture(leaning(place));
+      return (at) => Math.hypot((at % size) - x, Math.floor(at / size) - y) * cell;
+    };
+    return { shown, awayFrom };
+  };
+
+  it.each([
+    [150, -15, 0], [165, -15, 0], [195, -15, 0], [210, -15, 0], [180, -15, 30], [170, -12, 30],
+    [165, -15, -30], [195, -15, -30], [210, -15, -30], [188, -12, -30], [185, -12, -15],
+  ])('finds an avatar whose head one cannot look through: from %d degrees around her and %d degrees above, with the head leaning by %d', (turn, lift, lean) => {
+    const { shown, awayFrom } = seenFrom(turn, lift, lean);
     // Nothing may be empty near the middle of the head, nor anywhere else that has something all around it
-    const [middleX, middleY] = seenAt(leaning([joint[0], joint[1] + 0.06, joint[2]]));
+    const joint = headJoint();
+    const away = awayFrom([joint[0], joint[1] + 0.06, joint[2]]);
     let open = 0;
-    filled.forEach((full, at) => {
-      if (!full && Math.hypot((at % size) - middleX, Math.floor(at / size) - middleY) * cell < 0.07) open++;
+    shown.forEach((material, at) => {
+      if (material === 0 && away(at) < 0.07) open++;
     });
     const beside = Array.from({ length: size }, (_, i) => [i, i * size, i * size + size - 1, (size - 1) * size + i]).flat();
     while (beside.length > 0) {
       const at = beside.pop()!;
-      if (filled[at]) continue;
-      filled[at] = 1;
+      if (shown[at]) continue;
+      shown[at] = 1;
       const x = at % size;
       if (x > 0) beside.push(at - 1);
       if (x < size - 1) beside.push(at + 1);
       if (at >= size) beside.push(at - size);
       if (at < size * (size - 1)) beside.push(at + size);
     }
-    const closedIn = filled.reduce((sum, full) => sum + (full ? 0 : 1), 0);
-    expect(open * (cell * 1000) ** 2, 'mm² of holes near the middle of the head').toBeLessThan(40);
-    expect(closedIn * (cell * 1000) ** 2, 'mm² of holes with something all around').toBeLessThan(40);
+    const closedIn = shown.reduce((sum, material) => sum + (material ? 0 : 1), 0);
+    expect(open * (cell * 1000) ** 2, 'mm² of holes near the middle of the head').toBeLessThan(20);
+    expect(closedIn * (cell * 1000) ** 2, 'mm² of holes with something all around').toBeLessThan(20);
   });
+
+  it.each([['joy+a', 40, -30], ['joy+i', -40, -20], ['joy+e', 60, -20], ['fun+i', -40, -20]])(
+    'finds no hair in the open mouth of the avatar: %s, from %d degrees around her and %d degrees above',
+    (presets, turn, lift) => {
+      const [still, open] = [seenFrom(turn, lift), seenFrom(turn, lift, 0, presets.split('+'))];
+      const away = still.awayFrom([0, 0.812, -0.125]);
+      let hair = 0;
+      open.shown.forEach((material, at) => {
+        if (material === 2 && still.shown[at] === 3 && away(at) < 0.035) hair++;
+      });
+      expect(hair * (cell * 1000) ** 2, 'mm² of hair where the closed mouth shows skin').toBeLessThan(2);
+    },
+  );
 
   it('finds points in the avatar that all say which way their surface looks', () => {
     for (const material of ['Muse_Body', 'Muse_Hair', 'Muse_Face']) {
-      expect(pointsOf(material).filter(({ faces }) => Math.abs(Math.hypot(...faces) - 1) > 0.001)).toEqual([]);
+      // Asked this way round, so that a normal that is not a number is found too
+      expect(pointsOf(material).filter(({ faces }) => !(Math.abs(Math.hypot(...faces) - 1) <= 0.001))).toEqual([]);
     }
   });
 
