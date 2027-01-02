@@ -934,9 +934,25 @@ describe('the bundled models load under their budgets', () => {
     return { shown, awayFrom };
   };
 
+  // How far her head and, between the hair, her face reach to both sides at some heights, in mm: as in the first avatar
+  it.each([
+    ['ears', 1.04, -139, 141, 1], ['ears', 1.02, -142, 146, 1], ['ears', 1, -142, 147, 1], ['ears', 0.98, -138, 145, 1],
+    ['face', 0.92, -50, 2, 3], ['face', 0.9, -59, 16, 3], ['face', 0.88, -66, 32, 3], ['face', 0.86, -72, 45, 3],
+    ['face', 0.84, -74, 57, 3], ['face', 0.82, -75, 63, 3],
+  ])('finds %s in the avatar that keep the outline of the first one, %d m up', (_, height, left, right, least) => {
+    const { shown } = seenFrom(0, 0);
+    const joint = headJoint();
+    const row = Math.round((height - joint[1] - 0.1) / cell + size / 2);
+    const sides = Array.from(shown.subarray(row * size, (row + 1) * size))
+      .flatMap((material, x) => (material >= least ? [(joint[0] + (x - size / 2) * cell) * 1000] : []));
+    expect(Math.abs(Math.min(...sides) - left), `mm at the left, which is at ${Math.min(...sides)}`).toBeLessThan(4);
+    expect(Math.abs(Math.max(...sides) - right), `mm at the right, which is at ${Math.max(...sides)}`).toBeLessThan(4);
+  });
+
   it.each([
     [150, -15, 0], [165, -15, 0], [195, -15, 0], [210, -15, 0], [180, -15, 30], [170, -12, 30],
-    [165, -15, -30], [195, -15, -30], [210, -15, -30], [188, -12, -30], [185, -12, -15],
+    [165, -15, -30], [195, -15, -30], [210, -15, -30], [188, -12, -30], [185, -12, -15], [190, 4, -30], [185, -4, -30],
+    [0, 0, -30], [5, -4, -30], [10, -4, -30], [350, 0, 30], [355, -4, 30], [335, 0, 30], [330, 5, 30], [30, 0, -30], [25, 0, -30], [30, 5, -30],
   ])('finds an avatar whose head one cannot look through: from %d degrees around her and %d degrees above, with the head leaning by %d', (turn, lift, lean) => {
     const { shown, awayFrom } = seenFrom(turn, lift, lean);
     // Nothing may be empty near the middle of the head, nor anywhere else that has something all around it
